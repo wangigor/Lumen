@@ -1304,3 +1304,23 @@ test("activity drawer combines plugin jobs, agent and indexing", () => {
   sendHost({type:"agent_activity",running:false});
   assert.equal(document.getElementById("plugin-drawer").childNodes.length,2);
 });
+
+test("folder binding uses the selected space and multi-space AI creates a draft", () => {
+  const {app, document, postedMessages, typeText, pressKey, sendHost} = bootApp();
+  const el = name => document.getElementById("knowledge-" + name);
+  sendHost({type:"space_status",catalog:{spaces:[{id:1,name:"默认"},{id:2,name:"项目"}],folders:[],revision:0}});
+  el("toggle").onclick();
+  sendHost({type:"knowledge_result",entries:[]});
+  el("spaces").childNodes[2].onclick();
+  sendHost({type:"knowledge_result",entries:[]});
+  el("ocr").checked = true;
+  el("bind").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(postedMessages.at(-1).request)),{op:"bind",space:2,ocr:true});
+  el("close").onclick();
+  typeText("@项目 @默认 ai Orion");
+  pressKey("Enter",{target:app.dom.searchInput});
+  assert.deepEqual(JSON.parse(JSON.stringify(postedMessages.at(-1).request)),{action:"scoped",spaces:[2,1],request:{action:"search",query:"Orion"}});
+  sendHost({type:"knowledge_result",entries:[{id:1,kind:"sync",title:"A",source:"A.txt",text:"Orion42"}]});
+  assert.equal(postedMessages.at(-1).type,"knowledge_draft");
+  assert.match(postedMessages.at(-1).text,/Orion42/);
+});

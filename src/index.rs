@@ -74,7 +74,20 @@ pub(super) struct ImageOcrExtractor {
 impl ImageOcrExtractor {
     pub(super) fn bundled() -> Result<Self> {
         let engine = fs::canonicalize(std::env::current_exe()?)?;
-        let executable = engine.with_file_name(APP_IMAGE_OCR_HELPER);
+        let executable = if engine
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "MacOS")
+        {
+            engine
+                .parent()
+                .and_then(Path::parent)
+                .context("Missing app resources")?
+                .join("Resources")
+                .join(APP_IMAGE_OCR_HELPER)
+        } else {
+            engine.with_file_name(APP_IMAGE_OCR_HELPER)
+        };
         ensure!(
             is_app_resource_helper(&executable, APP_IMAGE_OCR_HELPER),
             "image OCR requires the bundled LumenImageOcrExtractor; run content from Lumen.app"

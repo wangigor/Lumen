@@ -87,6 +87,18 @@
     </header>
     <section id="plugin-drawer" hidden></section>
     <section id="knowledge" hidden>
+      <div id="knowledge-spaces"></div>
+      <div id="knowledge-tools">
+        <input id="knowledge-name" placeholder="新空间 / New space" maxlength="48">
+        <button id="knowledge-create">＋</button>
+        <label><input id="knowledge-ocr" type="checkbox"> OCR</label>
+        <button id="knowledge-bind" disabled data-i18n-zh="绑定文件夹" data-i18n-en="Bind folder">绑定文件夹</button>
+        <button id="knowledge-sync" data-i18n-zh="同步 / 重试" data-i18n-en="Sync / Retry">同步 / 重试</button>
+        <button id="knowledge-pause" hidden></button>
+        <small id="knowledge-progress"></small>
+      </div>
+      <details id="knowledge-history"><summary data-i18n-zh="同步记录" data-i18n-en="Sync history">同步记录</summary><section id="knowledge-log"></section></details>
+      <section id="knowledge-roots"></section>
       <div><strong data-i18n-zh="知识空间" data-i18n-en="Knowledge">知识空间</strong>
         <input id="knowledge-query" type="search" aria-label="Search" placeholder="Search">
         <button id="knowledge-search" data-i18n-zh="检索" data-i18n-en="Search">检索</button>

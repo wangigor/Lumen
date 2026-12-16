@@ -966,8 +966,18 @@ final class LauncherEngine {
         return run(["image-status"], complete: complete)
     }
 
-    func knowledge(_ request: KnowledgeRequest, complete: @escaping @MainActor ([KnowledgeEntry]?, String?) -> Void) {
+    func folders(_ request: FolderAction, complete: @escaping @MainActor (SpaceCatalog?, String?) -> Void) {
         guard let data = try? JSONEncoder().encode(request) else { complete(nil, "Invalid request"); return }
+        nextID &+= 1
+        enqueueCoreRPC(RpcRequest(id: nextID, op: "knowledge_folders", query: String(decoding: data, as: UTF8.self)), requiresDatabase: true) { response in
+            guard response.succeeded else { complete(nil, response.diagnostic); return }
+            do { complete(try JSONDecoder().decode(SpaceCatalog.self, from: response.output), nil) }
+            catch { complete(nil, error.localizedDescription) }
+        }
+    }
+
+    func knowledge(_ request: KnowledgeRequest, spaces: [Int] = [], complete: @escaping @MainActor ([KnowledgeEntry]?, String?) -> Void) {
+        guard let data = try? JSONEncoder().encode(ScopedAction(spaces:spaces, request:request)) else { complete(nil, "Invalid request"); return }
         nextID &+= 1
         enqueueCoreRPC(RpcRequest(id: nextID, op: "knowledge", query: String(decoding: data, as: UTF8.self)), requiresDatabase: true) { response in
             guard response.succeeded else { complete(nil, response.diagnostic); return }

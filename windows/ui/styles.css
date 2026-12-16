@@ -2688,3 +2688,10 @@ html.backdrop-active.dark .onboarding-card {
   margin-right: 5px; cursor: pointer;
 }
 #knowledge button:disabled { opacity: .45; }
+#knowledge-spaces, #knowledge-tools { overflow-x:auto; white-space:nowrap; flex-shrink:0; }
+#knowledge-spaces button[aria-pressed="true"] { background:rgba(64,142,245,.23); }
+#knowledge-roots { max-height:75px; overflow:auto; overflow-wrap:anywhere; }
+#knowledge #knowledge-ocr { width:auto; }
+#knowledge #knowledge-name { min-width:100px; }
+#knowledge-roots button { margin-left:8px; }
+#knowledge-history { max-height:110px; overflow:auto; overflow-wrap:anywhere; }

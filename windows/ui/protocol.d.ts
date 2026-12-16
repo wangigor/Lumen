@@ -259,7 +259,8 @@ export type UiToHost =
   | { type: "copy_text"; text: string }
   | { type: "set_scripts_config"; enabled: boolean; folder?: string | null }
   | { type: "refresh_scripts" }
-  | { type: "knowledge"; request: {action: string; query?: string; url?: string; files?: string[]; text?: string; id?: number} }
+  | { type: "space_control"; request: {op:string; space?:number; id?:number; name?:string; paused?:boolean; ocr?:boolean} }
+  | { type: "knowledge"; request: {action: string; spaces?:number[]; request?:object; query?: string; url?: string; files?: string[]; text?: string; id?: number} }
   | { type: "knowledge_panel"; open: boolean }
   | { type: "knowledge_draft"; text: string }
   | { type: "run_suggestion"; id: string }
@@ -395,7 +396,8 @@ export type HostToUi =
   | { type: "ai_models_result"; models: string[]; error: string | null }
   | ({ type: "ai_stream_update" } & TranslationStateView)
   | ({ type: "script_output" } & ScriptOutputView)
-  | { type: "knowledge_result"; entries: {id:number; title:string; kind:string; source:string; text:string; related:boolean; page?:number|null}[] | null; error: string | null }
+  | { type: "space_status"; catalog: {history:{folder:number;ts:number;state:string;total:number;failed:number;detail:string}[]; spaces:{id:number; name:string}[]; folders:{id:number; space:number; path:string; count:number; failed:number; updated:number|null; state:string; detail:string; ocr:boolean}[]; running:boolean; paused:boolean; done:number; total:number; current:string; revision:number; error:string} | null; error:string|null }
+  | { type: "knowledge_result"; entries: {id:number; title:string; kind:string; source:string; text:string; related:boolean; sources:string[]; entities:string[]; page?:number|null}[] | null; error: string | null }
   | { type: "agent_activity"; running: boolean }
   | { type: "plugin_task"; id: number; title: string; output: ScriptOutputView | null; cancelled: boolean }
   | { type: "picked_folder"; target: string; path: string }

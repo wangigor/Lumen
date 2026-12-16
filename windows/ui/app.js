@@ -4065,25 +4065,128 @@
   let agentActive = false;
   const knowledgeControl = name => document.getElementById("knowledge-" + name);
 
+  let spaces = null, scope = [], syncTimer, askOnResult = false, reading = false;
+  const control = request => postToHost({type:"space_control",request});
+  function chooseSpaces(ids) {
+    if (libraryBusy) return;
+    scope = [...new Set(ids)];
+    renderSpaces();
+    knowledgeControl("items").replaceChildren();
+    knowledgeControl("ask").disabled = true;
+    requestKnowledge({action:"search",query:knowledgeControl("query").value});
+  }
+  function renderSpaces() {
+    if (!spaces) return;
+    const tabs = knowledgeControl("spaces"), roots = knowledgeControl("roots");
+    tabs.replaceChildren();
+    roots.replaceChildren();
+    for (const space of [{id:0,name:t("全部","All")}, ...spaces.spaces]) {
+      const button = document.createElement("button");
+      button.textContent = (space.id ? "@" : "") + space.name;
+      button.setAttribute("aria-pressed",String(space.id ? scope.includes(space.id) : !scope.length));
+      button.onclick = e => chooseSpaces(!space.id ? [] : e?.ctrlKey ?
+        (scope.includes(space.id) ? scope.filter(id=>id!==space.id) : scope.concat(space.id)) : [space.id]);
+      button.title = t("Ctrl 点击联合检索","Ctrl-click to combine");
+      tabs.appendChild(button);
+    }
+    knowledgeControl("bind").disabled = scope.length !== 1 || !!libraryBusy;
+    knowledgeControl("pause").hidden = !spaces.folders.length;
+    knowledgeControl("pause").textContent = spaces.paused ? t("继续","Resume") : t("暂停","Pause");
+    knowledgeControl("sync").disabled = spaces.paused || spaces.running || !spaces.folders.length;
+    knowledgeControl("progress").textContent = spaces.error || (spaces.running ? spaces.done + "/" + spaces.total : "");
+    const log = knowledgeControl("log");
+    log.replaceChildren();
+    for (const event of spaces.history || []) {
+      const root = spaces.folders.find(f=>f.id === event.folder && (!scope.length || scope.includes(f.space)));
+      if (!root) continue;
+      const line = document.createElement("small");
+      line.textContent = new Date(event.ts*1000).toLocaleString() + " · " + root.path + " · " +
+        (event.state === "offline" ? t("离线","Offline") : t("扫描 ","Scanned ") + event.total + t(" 失败 "," failed ") + event.failed) + " " + event.detail;
+      log.appendChild(line);
+    }
+    knowledgeControl("history").hidden = !log.childNodes.length;
+    for (const root of spaces.folders.filter(f=>!scope.length || scope.includes(f.space))) {
+      const row = document.createElement("small");
+      const status = root.state === "offline" ? t("离线","Offline") : root.state === "pending" ? t("待同步","Pending") : t("已同步","Synced");
+      row.textContent = root.path + " · " + status + " " + root.count + (root.ocr ? " · OCR" : "") +
+        (root.failed ? " · " + root.failed + t(" 失败"," failed") : "") + (root.updated ? " · " + new Date(root.updated*1000).toLocaleString() : "");
+      row.title = root.detail || root.path;
+      const detach = document.createElement("button");
+      detach.textContent = t("解绑","Unbind");
+      detach.onclick = () => {
+        detach.textContent = t("确认移除独有索引","Confirm removing exclusive snapshots");
+        detach.onclick = () => control({op:"unbind",id:root.id});
+      };
+      row.appendChild(detach);
+      roots.appendChild(row);
+    }
+  }
+  function receiveSpaces(msg) {
+    clearTimeout(syncTimer);
+    if (msg.error || !msg.catalog) {
+      knowledgeControl("progress").textContent = msg.error;
+      syncTimer = setTimeout(()=>control({op:"status"}),15000);
+      return;
+    }
+    const old = spaces;
+    spaces = msg.catalog;
+    const created = old && spaces.spaces.length > old.spaces.length;
+    if (created) knowledgeControl("name").value = "";
+    if (!library.hidden && !libraryBusy && (created || (old && !reading &&
+        (old.folders.length !== spaces.folders.length || old.revision !== spaces.revision) &&
+        knowledgeControl("query").value === libraryQuery))) {
+      chooseSpaces(created ? [spaces.spaces.at(-1).id] : scope);
+    } else renderSpaces();
+    renderJobs();
+    if (spaces.folders.length) syncTimer = setTimeout(()=>control({op:"status"}),spaces.running ? 1000 : 15000);
+  }
+  function spaceShortcut(e) {
+    const raw = dom.searchInput.value;
+    if (!spaces || !raw.startsWith("@") || libraryBusy || e.target !== dom.searchInput) return false;
+    const words = raw.trimStart().split(/\s+/);
+    const ids = [];
+    while (words[0]?.startsWith("@")) {
+      const token = words.shift().slice(1).toLowerCase();
+      if (e.key === "Tab" && !words.length) {
+        const match = spaces.spaces.find(s=>s.name.toLowerCase().startsWith(token));
+        if (!match) return false;
+        dom.searchInput.value = raw.slice(0,raw.lastIndexOf("@")+1) + match.name + " ";
+        dom.searchInput.dispatchEvent(new Event("input"));
+        return true;
+      }
+      if (!token && !words.length) break;
+      const match = spaces.spaces.find(s=>s.name.toLowerCase() === token);
+      if (!match) return false;
+      ids.push(match.id);
+    }
+    if (e.key !== "Enter") return false;
+    scope = [...new Set(ids)];
+    askOnResult = words[0]?.toLowerCase() === "ai" && words.length > 1;
+    if (askOnResult) words.shift();
+    renderSpaces();
+    showKnowledge(null, words.join(" ").trim());
+    return true;
+  }
+
   function requestKnowledge(request) {
     if (libraryBusy) return;
     libraryBusy = request;
     knowledgeControl("status").textContent = t("处理中…","Working…");
     library.querySelectorAll("button,input,textarea").forEach(el => el.disabled = true);
-    postToHost({type:"knowledge",request});
+    postToHost({type:"knowledge",request:scope.length ? {action:"scoped",spaces:scope,request} : request});
   }
 
-  function showKnowledge(ctx) {
+  function showKnowledge(ctx,query="") {
     library.hidden = false;
     postToHost({type:"knowledge_panel",open:true});
-    knowledgeControl("query").value = "";
+    knowledgeControl("query").value = query;
     const text = ctx?.text || "";
     if (text) {
       const field = /^https?:\/\/\S+$/i.test(text) && !knowledgeControl("url").value ? "url" : "text";
       const input = knowledgeControl(field);
       input.value += (input.value ? "\n" : "") + text;
     }
-    requestKnowledge(ctx?.paths?.length ? {action:"import", files:[]} : {action:"search",query:""});
+    requestKnowledge(ctx?.paths?.length ? {action:"import", files:[]} : {action:"search",query});
   }
 
   function closeKnowledge() {
@@ -4098,6 +4201,11 @@
     libraryBusy = false;
     library.querySelectorAll("button,input,textarea").forEach(el => el.disabled = false);
     const status = knowledgeControl("status");
+    const draft = askOnResult;
+    askOnResult = false;
+    reading = request.action === "read";
+    renderSpaces();
+    knowledgeControl("ask").disabled = true;
     status.textContent = msg.error || "";
     if (msg.error) return;
     if (request.action === "save") {
@@ -4118,7 +4226,7 @@
       const heading = document.createElement("strong");
       heading.textContent = (item.related ? t("实体关联 · ","Related · ") : "") + item.title + (item.page ? " · P." + item.page : "");
       const source = document.createElement("small");
-      source.textContent = item.source;
+      source.textContent = item.sources?.join(" · ") || item.source;
       const excerpt = document.createElement("p");
       excerpt.textContent = item.text;
       const read = document.createElement("button");
@@ -4130,12 +4238,24 @@
         remove.textContent = t("确认移除快照","Confirm removal");
         remove.onclick = () => requestKnowledge({action:"remove",id:item.id});
       };
-      [heading,source,excerpt,read,remove].forEach(child => article.appendChild(child));
+      [heading,source,excerpt,read].forEach(child => article.appendChild(child));
+      if (item.kind !== "sync") article.appendChild(remove);
+      if (reading) for (const key of item.entities || []) {
+        const entity = document.createElement("button");
+        entity.textContent = key;
+        entity.onclick = () => requestKnowledge({action:"search",query:key});
+        article.appendChild(entity);
+      }
       list.appendChild(article);
     }
     list.scrollTop = 0;
+    if (draft && !knowledgeControl("ask").disabled) knowledgeControl("ask").onclick();
   }
   if (library && knowledgeControl("toggle")) {
+    knowledgeControl("create").onclick = () => control({op:"create",name:knowledgeControl("name").value});
+    knowledgeControl("bind").onclick = () => control({op:"bind",space:scope[0],ocr:knowledgeControl("ocr").checked});
+    knowledgeControl("pause").onclick = () => control({op:"pause",paused:!spaces.paused});
+    knowledgeControl("sync").onclick = () => control({op:"sync"});
     library.hidden = true;
     knowledgeControl("toggle").onclick = () => showKnowledge(null);
     knowledgeControl("close").onclick = closeKnowledge;
@@ -4160,7 +4280,11 @@
     if (state.indexStatus?.indexing) jobs.unshift({title:t("文件索引","File index") + " · " + (state.indexStatus.total_items || 0), command:{type:"open_settings",tab:"index"},button:t("设置","Settings")});
     if (state.aiStream?.status === "streaming") jobs.unshift({title:t("AI 快答","Quick answer"),command:{type:"cancel_ai_prompt"},button:t("停止","Stop")});
     if (agentActive) jobs.unshift({title:t("AI 助手","AI Agent"),command:{type:"open_agent_window",initial_prompt:null},button:t("查看","View")});
-    const running = jobs.filter(job => !job.output).length;
+    if (spaces?.folders.length && (spaces.running || spaces.paused)) jobs.unshift({
+      title:t("目录同步","Folder sync") + " · " + spaces.done + "/" + spaces.total, paused:spaces.paused,
+      command:{type:"space_control",request:{op:"pause",paused:!spaces.paused}},button:spaces.paused?t("继续","Resume"):t("暂停","Pause")
+    });
+    const running = jobs.filter(job => !job.output && !job.paused).length;
     taskButton.hidden = !jobs.length;
     if (!jobs.length) taskDrawer.hidden = true;
     const count = taskDrawer.hidden ? 0 : Math.min(4, jobs.length);
@@ -4175,7 +4299,7 @@
       const row = document.createElement("div");
       const label = document.createElement("span");
       const out = job.output;
-      const status = !out ? t("运行中", "Running") : job.cancelled ? t("已取消", "Cancelled") :
+      const status = job.paused ? t("已暂停","Paused") : !out ? t("运行中", "Running") : job.cancelled ? t("已取消", "Cancelled") :
         out.exit_code === 0 ? t("完成", "Done") : t("失败", "Failed") + " (" + out.exit_code + ")";
       const detail = out ? [out.stdout, out.stderr].filter(Boolean).join("\n").trim() : "";
       label.textContent = job.title + "  ·  " + status + (detail ? "  ·  " + detail.slice(0,160) : "");
@@ -4327,6 +4451,7 @@
         break;
       }
 
+      case "space_status": receiveSpaces(msg); break;
       case "knowledge_result": renderKnowledge(msg); break;
       case "agent_activity": agentActive = msg.running; renderJobs(); break;
       case "plugin_task":
@@ -5177,6 +5302,7 @@
       return;
     }
 
+    if (spaceShortcut(e)) { e.preventDefault(); return; }
     const key = e.key;
     const matchedAction = kbMatch(e);
 
@@ -5873,4 +5999,5 @@
     };
   }
   postToHost({ type: "ready" });
+  if (library) control({op:"status"});
 })();

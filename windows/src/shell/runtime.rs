@@ -2764,6 +2764,51 @@ impl ShellRuntime {
                 }
                 HostEffect::RefreshCurrencyRates => self.spawn_currency_refresh(true),
                 HostEffect::RefreshBookmarks => self.spawn_bookmarks_refresh(),
+                HostEffect::SpaceControl(mut request) => {
+                    if request["op"] == "bind" {
+                        let Some(path) = SettingsWindow::pick_folder_dialog(
+                            self.main_hwnd(),
+                            "选择文件夹 / Select folder",
+                        ) else {
+                            continue;
+                        };
+                        request["path"] = serde_json::json!(path);
+                    }
+                    let hwnd = self.hwnd.get();
+                    let tx = self.aux_tx.clone();
+                    if let Err(e) =
+                        std::thread::Builder::new()
+                            .name("lumen-folders".into())
+                            .spawn(move || {
+                                let result = serde_json::from_value::<
+                                    lumen::knowledge::FolderRequest,
+                                >(request)
+                                .map_err(|e| e.to_string())
+                                .and_then(|req| {
+                                    lumen::knowledge::manage(&crate::paths::database_path(), req)
+                                        .map_err(|e| e.to_string())
+                                });
+                                let message = match result {
+                                    Ok(entries) => HostToUi::SpaceStatus {
+                                        catalog: serde_json::json!(entries),
+                                        error: None,
+                                    },
+                                    Err(error) => HostToUi::SpaceStatus {
+                                        catalog: serde_json::Value::Null,
+                                        error: Some(error.to_string()),
+                                    },
+                                };
+                                let _ = tx.send(AuxHostEvent::Knowledge(message));
+                                post_wakeup(hwnd, WM_APP_AUX_EVENT);
+                            })
+                    {
+                        self.send_to_ui(HostToUi::SpaceStatus {
+                            catalog: serde_json::Value::Null,
+                            error: Some(e.to_string()),
+                        });
+                    }
+                }
+
                 HostEffect::Knowledge(request) => {
                     let hwnd = self.hwnd.get();
                     let tx = self.aux_tx.clone();

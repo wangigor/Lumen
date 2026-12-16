@@ -1,9 +1,11 @@
 //! Private snapshot library. Never open a source file while browsing or searching.
+mod folders;
 use crate::{
     norm,
     rag::{self, DirectReadOutcome},
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use folders::{FolderRequest, manage};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -11,14 +13,31 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Deserialize, Clone)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Request {
-    Search { query: String },
-    Save { text: String, url: Option<String> },
-    Import { files: Vec<PathBuf> },
-    Remove { id: i64 },
-    Read { id: i64 },
+    Scoped {
+        spaces: Vec<i64>,
+        request: Box<Request>,
+    },
+    Search {
+        query: String,
+    },
+    Save {
+        text: String,
+        url: Option<String>,
+    },
+    Import {
+        files: Vec<PathBuf>,
+    },
+    Remove {
+        id: i64,
+    },
+    Read {
+        id: i64,
+    },
 }
 #[derive(Debug, Serialize, Clone)]
 pub struct Entry {
+    sources: Vec<String>,
+    entities: Vec<String>,
     id: i64,
     title: String,
     kind: String,
@@ -28,7 +47,7 @@ pub struct Entry {
     page: Option<u32>,
 }
 
-pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
+fn open(index: &Path) -> Result<Connection> {
     let root = index
         .parent()
         .context("Missing database directory")?
@@ -36,7 +55,7 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
     crate::secure_dir(&root)?;
     let path = root.join("sources.sqlite");
     crate::open_private_file(&path)?;
-    let mut db = Connection::open(path)?;
+    let db = Connection::open(path)?;
     db.busy_timeout(std::time::Duration::from_secs(4))?;
     db.execute_batch("PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS item(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT UNIQUE,display TEXT,searchable_path TEXT,mtime INTEGER,availability TEXT,kind TEXT,source TEXT);
@@ -51,13 +70,40 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
       DELETE FROM content_cjk_bigram WHERE doc_id=old.id;
       DELETE FROM pdf_page WHERE document_id=old.id;
     END;")?;
+    db.execute_batch(folders::SCHEMA)?;
+    Ok(db)
+}
+
+pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
+    let mut db = open(index)?;
+    let (spaces, request) = match request {
+        Request::Scoped { spaces, request } => (spaces, *request),
+        other => (vec![], other),
+    };
+    let space = spaces.first().copied().unwrap_or(1);
+    let space_json = serde_json::to_string(&spaces)?;
+    ensure!(
+        db.query_row(
+            "SELECT count(*) FROM space WHERE id IN (SELECT value FROM json_each(?1))",
+            [&space_json],
+            |r| r.get::<_, i64>(0)
+        )? == spaces.len() as i64,
+        "Unknown or duplicate space"
+    );
+    let writing = matches!(request, Request::Import { .. } | Request::Save { .. });
+    ensure!(
+        !writing || spaces.len() <= 1,
+        "Select a single space to save"
+    );
+
     let mut query = String::new();
     let mut read = None;
     match request {
+        Request::Scoped { .. } => bail!("Nested selection"),
         Request::Search { query: q } => query = q.trim().to_owned(),
         Request::Read { id } => read = Some(id),
         Request::Remove { id } => {
-            db.execute("DELETE FROM item WHERE id=?1", [id])?;
+            db.execute("DELETE FROM item WHERE id=?1 AND kind!='sync' AND (?2='[]' OR coalesce((SELECT space FROM manual WHERE doc=?1),1) IN (SELECT value FROM json_each(?2)))",params![id,space_json])?;
         }
         Request::Save { text, url } => {
             let text = text.trim();
@@ -77,7 +123,7 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
                 );
             }
             let tx = db.transaction()?;
-            insert(
+            let doc = insert(
                 &tx,
                 if url.is_empty() { "note" } else { "web" },
                 url,
@@ -91,6 +137,7 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
                 text,
                 &[],
             )?;
+            tx.execute("INSERT INTO manual VALUES(?1,?2)", params![doc, space])?;
             tx.commit()?;
         }
         Request::Import { files } => {
@@ -110,10 +157,10 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
                 );
                 let source = file.to_string_lossy();
                 tx.execute(
-                    "DELETE FROM item WHERE kind='file' AND source=?1",
-                    [&source],
+                    "DELETE FROM item WHERE kind='file' AND source=?1 AND coalesce((SELECT space FROM manual WHERE doc=item.id),1)=?2",
+                    params![source,space],
                 )?;
-                insert(
+                let doc = insert(
                     &tx,
                     "file",
                     &source,
@@ -121,18 +168,25 @@ pub fn run(index: &Path, request: Request) -> Result<Vec<Entry>> {
                     &body,
                     &pages,
                 )?;
+                tx.execute("INSERT INTO manual VALUES(?1,?2)", params![doc, space])?;
             }
             tx.commit()?;
         }
     }
     let tx = db.transaction()?;
+    // Scope is connection-local, including every lexical and structural SQL join.
+    folders::select(&tx, &space_json)?;
     let mut stmt = tx.prepare(
-        "SELECT id,display,kind,source,CASE WHEN ?2 THEN body ELSE substr(body,1,320) END
+        "SELECT id,display,kind,source,CASE WHEN ?2 THEN body ELSE substr(body,1,320) END,sources,
+          (SELECT json_group_array(entity) FROM
+            (SELECT entity FROM event WHERE doc=item.id AND entity!='' GROUP BY entity ORDER BY sum(weight) DESC,entity LIMIT 8))
          FROM item JOIN document USING(id) WHERE (?1 IS NULL OR id=?1)
          ORDER BY item.id DESC LIMIT 200",
     )?;
     let decode = |r: &rusqlite::Row<'_>| {
         Ok(Entry {
+            entities: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+            sources: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
             id: r.get(0)?,
             title: r.get(1)?,
             kind: r.get(2)?,
@@ -177,7 +231,7 @@ fn insert(
     title: &str,
     body: &str,
     pages: &[crate::content::PageSpan],
-) -> Result<()> {
+) -> Result<i64> {
     tx.execute(
         "INSERT INTO item(display,kind,source,mtime,availability) VALUES(?1,?2,?3,unixepoch(),'local')",
         params![title,kind,source],
@@ -204,7 +258,8 @@ fn insert(
             params![id, p.number, p.start as i64, p.end as i64],
         )?;
     }
-    Ok(())
+    folders::events(tx, id, body, pages)?;
+    Ok(id)
 }
 
 #[cfg(test)]

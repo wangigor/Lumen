@@ -270,6 +270,7 @@ struct SearchWindow: View {
         case .scan(let count): return (model.t("文件索引","File index") + " · \(count)", model.t("设置","Settings"))
         case .content(let done, let total, _): return (model.t("正文索引","Contents") + " · \(done)/\(total)", pause)
         case .embedding(let count, _): return (model.t("语义索引","Embeddings") + " · \(count)", pause)
+        case .folders(let done, let total, _): return (model.t("目录同步","Folder sync") + " · \(done)/\(total)", pause)
         case .library: return (model.t("知识空间","Knowledge"), model.t("查看","View"))
         }
     }

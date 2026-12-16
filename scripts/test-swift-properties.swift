@@ -3350,6 +3350,37 @@ private func testPluginTasks() async throws {
         engine.knowledge(.init(action: "save", text: "星河 Orion77")) { items, _ in continuation.resume(returning: items) }
     }
     try propCheck(entries?.first?.text == "星河 Orion77", "Knowledge bridge failed")
+    let spacesCatalog: SpaceCatalog? = await withCheckedContinuation { continuation in
+        engine.folders(.init(op:"create",name:"工作资料")) { result, _ in continuation.resume(returning:result) }
+    }
+    let workspace = KnowledgeSpace(engine:engine) { _ in }
+    workspace.catalog = spacesCatalog
+    try propCheck(workspace.complete("@工") == "@工作资料 ", "Space completion")
+    let route = workspace.parse("@默认 @工作资料 ai 星河")
+    try propCheck(route?.ids == [1,2] && route?.ai == true && route?.text == "星河", "Scoped question")
+    try propCheck(workspace.parse("@未知 星河") == nil, "Unknown space")
+    let isolated: [KnowledgeEntry]? = await withCheckedContinuation { continuation in
+        engine.knowledge(.init(action:"search", query:"星河"), spaces:[2]) { items, _ in continuation.resume(returning:items) }
+    }
+    try propCheck(isolated?.isEmpty == true, "Cross-space data leak")
+    let directory = root.appendingPathComponent("fixtures")
+    try FileManager.default.createDirectory(at:directory, withIntermediateDirectories:true)
+    try "Apollo77 project".write(to:directory.appendingPathComponent("plan.md"), atomically:true, encoding:.utf8)
+    func folderStatus(_ action: FolderAction) async -> SpaceCatalog? {
+        await withCheckedContinuation { reply in
+            engine.folders(action) { status, _ in reply.resume(returning:status) }
+        }
+    }
+    var syncStatus = await folderStatus(.init(op:"bind",space:2,path:IndexScope.folderPath(directory),ocr:false))
+    let syncDeadline = ContinuousClock.now.advanced(by:.seconds(10))
+    while syncStatus?.running == true && ContinuousClock.now < syncDeadline {
+        syncStatus = await folderStatus(.init(op:"status"))
+    }
+    try propCheck(syncStatus?.folders.first?.count == 1 && syncStatus?.history.first?.failed == 0, "Folder sync bridge failed " + String(describing:syncStatus))
+    let indexed: [KnowledgeEntry]? = await withCheckedContinuation { reply in
+        engine.knowledge(.init(action:"search",query:"Apollo77"),spaces:[2]) { items,_ in reply.resume(returning:items) }
+    }
+    try propCheck(indexed?.first?.sources.first?.hasSuffix("/plan.md") == true, "Missing folder evidence")
     let sdk = FileManager.default.currentDirectoryPath + "/sdk/dist"
     if FileManager.default.fileExists(atPath: sdk) {
         let plugins = LauncherScriptFiles.scan(sdk) ?? []

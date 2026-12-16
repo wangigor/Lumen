@@ -4,7 +4,7 @@
 //! or explicitly selected local resident files (`open_local_checked`), honoring
 //! `SF_DATALESS` / OneDrive placeholder boundaries and low-RAM byte caps.
 
-mod sag;
+pub(crate) mod sag;
 use crate::{
     Result, content, docx,
     index::DocumentKind,
@@ -996,7 +996,7 @@ pub(crate) fn read_local_file_text_safe(
     }
 }
 
-fn is_skipped_scope_dir_name(name: &str) -> bool {
+pub(crate) fn is_skipped_scope_dir_name(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
             name.to_ascii_lowercase().as_str(),

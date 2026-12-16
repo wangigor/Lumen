@@ -25,6 +25,9 @@ pub struct ScopeBreadcrumb {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiToHost {
+    SpaceControl {
+        request: serde_json::Value,
+    },
     Knowledge {
         request: serde_json::Value,
     },
@@ -438,6 +441,10 @@ pub enum UiToHost {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostToUi {
+    SpaceStatus {
+        catalog: serde_json::Value,
+        error: Option<String>,
+    },
     KnowledgeResult {
         entries: serde_json::Value,
         error: Option<String>,
@@ -2472,6 +2479,7 @@ mod tests {
                 UiToHost::SetScriptsConfig { .. } => "set_scripts_config",
                 UiToHost::PluginRows { .. } => "plugin_rows",
                 UiToHost::RefreshScripts => "refresh_scripts",
+                UiToHost::SpaceControl { .. } => "space_control",
                 UiToHost::Knowledge { .. } => "knowledge",
                 UiToHost::KnowledgePanel { .. } => "knowledge_panel",
                 UiToHost::KnowledgeDraft { .. } => "knowledge_draft",
@@ -2542,6 +2550,7 @@ mod tests {
                 HostToUi::AiModelsResult { .. } => "ai_models_result",
                 HostToUi::AiStreamUpdate(_) => "ai_stream_update",
                 HostToUi::ScriptOutput(_) => "script_output",
+                HostToUi::SpaceStatus { .. } => "space_status",
                 HostToUi::KnowledgeResult { .. } => "knowledge_result",
                 HostToUi::AgentActivity { .. } => "agent_activity",
                 HostToUi::PluginTask { .. } => "plugin_task",

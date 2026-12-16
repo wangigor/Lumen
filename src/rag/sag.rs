@@ -2,7 +2,7 @@
 //! postings as reverse indexes. No database upgrade or source-file reads.
 use super::*;
 
-fn entities(event: &str, terms: &[String]) -> Vec<String> {
+pub(crate) fn entities(event: &str, terms: &[String]) -> Vec<String> {
     let mut keys = Vec::new();
     for word in event.split(|c: char| !c.is_alphanumeric()) {
         let key = norm(word);
@@ -83,6 +83,14 @@ pub(super) fn expand(
     let mut rows = stmt.query(params![serde_json::to_string(&links)?, prefix])?;
     let mut result = Vec::new();
     let mut source = db.prepare_cached("SELECT body FROM document WHERE id=?1")?;
+    // For libraries with persisted events, rank chunks by overlap with the
+    // query-local entity vector. Older snapshots retain the lexical fallback.
+    let mut vectors = db
+        .prepare_cached(
+            "SELECT start,sum(weight) FROM event WHERE doc=?1 AND entity IN
+         (SELECT value FROM json_each(?2)) GROUP BY start",
+        )
+        .ok();
     while let Some(row) = rows.next()? {
         let path: String = row.get(1)?;
         if seeds.iter().any(|s| s.path == path && s.score > 0) {
@@ -98,6 +106,16 @@ pub(super) fn expand(
         };
         // A document hit alone is insufficient. Score a single contiguous
         // event and always return its original bytes, never generated text.
+        let mut scores = HashMap::new();
+        if let Some(stmt) = vectors.as_mut() {
+            let mapped = stmt.query_map(params![id, serde_json::to_string(&keys)?], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, f64>(1)?))
+            })?;
+            for pair in mapped {
+                let (start, score) = pair?;
+                scores.insert(start, score);
+            }
+        }
         let mut best = None;
         let pages = content::pages(db, id).unwrap_or_default();
         for span in semantic::compute_chunk_ranges(&body, &pages) {
@@ -108,6 +126,8 @@ pub(super) fn expand(
                 .filter(|k| normalized.contains(k.as_str()))
                 .map(|k| k.chars().count().min(8))
                 .sum();
+            let weight =
+                weight + (scores.get(&span.start).copied().unwrap_or(0.) * 8.).round() as usize;
             if weight > 0 && best.as_ref().is_none_or(|(w, _)| weight > *w) {
                 best = Some((weight, span));
             }

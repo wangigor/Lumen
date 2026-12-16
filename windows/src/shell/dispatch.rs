@@ -969,6 +969,7 @@ impl HostCore {
                     },
                 ]
             }
+            UiToHost::SpaceControl { request } => vec![HostEffect::SpaceControl(request)],
             UiToHost::Knowledge { request } => {
                 let Ok(mut req) = serde_json::from_value::<lumen::knowledge::Request>(request)
                 else {
@@ -977,7 +978,11 @@ impl HostCore {
                         error: Some("Invalid request".into()),
                     })];
                 };
-                if let lumen::knowledge::Request::Import { files } = &mut req {
+                let inner = match &mut req {
+                    lumen::knowledge::Request::Scoped { request, .. } => request.as_mut(),
+                    other => other,
+                };
+                if let lumen::knowledge::Request::Import { files } = inner {
                     *files = self
                         .captured_context
                         .as_ref()

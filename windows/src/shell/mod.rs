@@ -197,6 +197,7 @@ pub enum SearchWorkerEvent {
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum HostEffect {
+    SpaceControl(serde_json::Value),
     Knowledge(lumen::knowledge::Request),
     SendToUi(HostToUi),
     SendToSettings(HostToUi),

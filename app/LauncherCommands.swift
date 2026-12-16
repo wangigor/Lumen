@@ -219,6 +219,7 @@ final class LauncherCommands: ObservableObject {
     @Published var drawerOpen = false
     private var workers: [UUID: Task<Void, Never>] = [:]
     enum Activity: Equatable, Identifiable {
+        case folders(Int, Int, Bool)
         case agent, quick, scan(Int), content(Int, Int, Bool), embedding(Int, Bool), library
         var id: String {
             switch self {
@@ -227,12 +228,13 @@ final class LauncherCommands: ObservableObject {
             case .scan: return "scan"
             case .content: return "content"
             case .embedding: return "embedding"
+            case .folders: return "folders"
             case .library: return "library"
             }
         }
         var paused: Bool {
             switch self {
-            case .content(_, _, let paused), .embedding(_, let paused): return paused
+            case .folders(_, _, let paused), .content(_, _, let paused), .embedding(_, let paused): return paused
             default: return false
             }
         }

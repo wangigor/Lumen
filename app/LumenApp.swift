@@ -156,6 +156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if agentStore.isRunning { rows.append(.agent) }
         if commands.answer == .loading { rows.append(.quick) }
         if knowledge.busy { rows.append(.library) }
+        if let sync = knowledge.catalog, !sync.folders.isEmpty, sync.running || sync.paused {
+            rows.append(.folders(sync.done, sync.total, sync.paused))
+        }
         if status.indexWork == .names { rows.append(.scan(status.scanProgress?.entries ?? 0)) }
         if status.contentRunning || (status.contentPaused && (status.contentCoverage?.pending ?? 0) > 0) {
             rows.append(.content(status.contentCoverage?.checked ?? 0, status.contentCoverage?.total ?? 0, status.contentPaused))
@@ -181,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                 model.setEmbeddingIndexingPaused(false)
                 model.buildEmbeddings()
             } else { model.pauseEmbeddings(userInitiated: true) }
+        case .folders: knowledge.manage(.init(op:"pause", paused:!row.paused))
         case .library: showKnowledge()
         }
     }
@@ -698,11 +702,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             status.$gemmaCoverage.map { _ in () }.eraseToAnyPublisher(),
             commands.$answer.map { _ in () }.eraseToAnyPublisher(),
             agentStore.$activeRunID.map { _ in () }.eraseToAnyPublisher(),
+            knowledge.$catalog.map { _ in () }.eraseToAnyPublisher(),
             knowledge.$busy.map { _ in () }.eraseToAnyPublisher()
         ]).receive(on: DispatchQueue.main).sink { [weak self] in
             self?.refreshActivities()
         }.store(in: &cancellables)
 
+        if !isSmokeRun { knowledge.manage() }
         commands.$jobs.combineLatest(commands.$drawerOpen).dropFirst().sink { [weak self] _ in
             self?.schedulePresentationUpdate()
         }.store(in: &cancellables)
@@ -1515,6 +1521,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             updatePresentation()
             return true
         case #selector(NSResponder.insertNewline(_:)):
+            let raw = textView.string
+            if !knowledge.busy, !knowledge.managing, knowledge.parse(raw) != nil {
+                dismissSearch()
+                return knowledge.openQuery(raw, chinese:model.zh)
+            }
             if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
                 if case .question = commands.resolution {
                     escalateOrOpenAgentWindow()
@@ -1586,6 +1597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     private func handleTabCompletion(in textView: NSTextView) {
+        if let suggestion = knowledge.complete(textView.string) { setSearchFieldAndRoute(suggestion); return }
         let state = panelState
         if state.mode == .commandCard, commands.resolution == .discovery,
            let item = commands.selectedEntry, item.keyword != "?" {
