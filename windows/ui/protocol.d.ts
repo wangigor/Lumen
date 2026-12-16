@@ -258,6 +258,8 @@ export type UiToHost =
   | { type: "copy_text"; text: string }
   | { type: "set_scripts_config"; enabled: boolean; folder?: string | null }
   | { type: "refresh_scripts" }
+  | { type: "plugin_rows"; rows: number }
+  | { type: "cancel_plugin"; id: number }
   | { type: "open_data_dir" }
   | { type: "set_mft_acceleration"; enabled: boolean }
   | { type: "set_gemma_semantic_enabled"; enabled: boolean }
@@ -388,6 +390,7 @@ export type HostToUi =
   | { type: "ai_models_result"; models: string[]; error: string | null }
   | ({ type: "ai_stream_update" } & TranslationStateView)
   | ({ type: "script_output" } & ScriptOutputView)
+  | { type: "plugin_task"; id: number; title: string; output: ScriptOutputView | null; cancelled: boolean }
   | { type: "picked_folder"; target: string; path: string }
   | {
       type: "agent_init_state";

@@ -1539,8 +1539,8 @@ struct LauncherSettings: View {
                 note(model.t("\(scriptCatalog.scripts.count) 个脚本", "Scripts available: \(scriptCatalog.scripts.count)"))
             }
 
-            note(model.t("仅搜索该文件夹内的可执行文件。脚本拥有您的权限；请仅启用您信任的脚本。将直接在所选文件夹内运行，工作目录为该文件夹。",
-                         "Only executables directly inside the folder are listed. Scripts run with your permissions; enable only scripts you trust. Scripts run directly with the selected folder as their working directory."))
+            note(model.t("支持顶层可执行脚本和子目录中的 package.json 插件。后台命令可在主面板的任务抽屉中管理。脚本与插件拥有您的权限，请只启用可信目录。",
+                         "Use executable scripts or plugin folders with package.json. Manage background commands in the launcher task drawer. Only enable trusted folders. Commands run with your permissions."))
         }
         .settingsSearchAnchor("settings-sec-scripts", highlighted: highlightedAnchorID)
 

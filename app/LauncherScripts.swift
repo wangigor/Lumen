@@ -16,6 +16,7 @@ struct LauncherExecutable: Equatable, Sendable {
     var description = ""
     var mode: Mode = .compact
     var argument: String?
+    var background = false
 
     var action: LaunchAction {
         let id: String, symbol: String
@@ -94,6 +95,43 @@ enum LauncherScriptFiles {
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && isResident(info) && access(path, X_OK) == 0
     }
 
+    private struct Manifest: Decodable {
+        struct Command: Decodable {
+            struct Argument: Decodable { let placeholder: String }
+            let name, title, mode: String
+            let description: String?
+            let arguments: [Argument]?
+        }
+        let name, title: String
+        let commands: [Command]
+    }
+
+    // Only inspect immediate local package directories in the opted-in scripts root.
+    private static func extensions(in folder: String) -> [LauncherExecutable] {
+        let directory = openDirectory(folder)
+        guard directory >= 0 else { return [] }
+        defer { close(directory) }
+        let file = openat(directory, "package.json", O_RDONLY | O_NONBLOCK | noLinks)
+        guard file >= 0 else { return [] }
+        defer { close(file) }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, isResident(info),
+              info.st_size > 0, info.st_size <= headerLimit else { return [] }
+        var data = Data(count: Int(info.st_size))
+        let count = data.withUnsafeMutableBytes { read(file, $0.baseAddress, $0.count) }
+        guard count == info.st_size, let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return [] }
+        var seen = Set<String>()
+        return manifest.commands.compactMap { cmd in
+            guard !cmd.name.isEmpty, cmd.name.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }),
+                  ["view", "no-view"].contains(cmd.mode), (cmd.arguments?.count ?? 0) <= 1,
+                  seen.insert(cmd.name).inserted, isExecutable(folder + "/" + cmd.name) else { return nil }
+            return LauncherExecutable(source: .script(folder: folder, name: cmd.name),
+                title: manifest.title + " · " + cmd.title, alias: cmd.name,
+                description: cmd.description ?? manifest.name, mode: .fullOutput,
+                argument: cmd.arguments?.first?.placeholder, background: cmd.mode == "no-view")
+        }
+    }
+
     static func scan(_ folder: String, isCancelled: () -> Bool = { false }) -> [LauncherExecutable]? {
         withNoDatalessMaterialization {
             let fd = openDirectory(folder)
@@ -109,7 +147,10 @@ enum LauncherScriptFiles {
                 }
                 guard let name, !name.hasPrefix(".") else { continue }
                 let path = folder + "/" + name
-                guard isExecutable(path) else { continue }
+                guard isExecutable(path) else {
+                    commands.append(contentsOf: extensions(in: path))
+                    continue
+                }
                 let file = open(path, O_RDONLY | O_NONBLOCK | noLinks)
                 guard file >= 0 else { continue }
                 defer { close(file) }
@@ -192,7 +233,7 @@ enum LauncherProcess {
 
     static func execute(_ command: LauncherExecutable, argument: String?, shortcuts: URL) async -> Result {
         await offMain { work in
-            let deadline = ContinuousClock.now + executionTimeout
+            let deadline = ContinuousClock.now + (command.background ? .seconds(1800) : executionTimeout)
             let cancelled = { work.isCancelled }
             if let stop = interruption(deadline, isCancelled: cancelled) { return Result(status: stop) }
             guard argument?.utf8.contains(0) != true else { return Result(status: .unavailable) }

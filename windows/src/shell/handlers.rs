@@ -2256,6 +2256,25 @@ impl HostCore {
         self.script_card_open = matches!(entry.mode, ScriptMode::FullOutput | ScriptMode::Inline);
         self.ai_card_open = false;
         self.overlay = OverlayState::None;
+        if matches!(entry.mode, ScriptMode::Background(_)) {
+            let id = crate::scripts::start_job();
+            let mut entry = entry;
+            entry.mode = ScriptMode::Background(id);
+            return vec![
+                HostEffect::SendToUi(HostToUi::PluginTask {
+                    id,
+                    title: entry.title.clone(),
+                    output: None,
+                    cancelled: false,
+                }),
+                HostEffect::RunScript {
+                    entry,
+                    argument,
+                    selected_paths,
+                },
+                HostEffect::ResizePanel,
+            ];
+        }
         let mut effects = vec![HostEffect::RunScript {
             entry,
             argument,

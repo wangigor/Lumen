@@ -626,6 +626,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             if items.isEmpty { self?.contextActionsBackAction = nil }
             self?.schedulePresentationUpdate()
         }.store(in: &cancellables)
+        commands.$jobs.combineLatest(commands.$drawerOpen).dropFirst().sink { [weak self] _ in
+            self?.schedulePresentationUpdate()
+        }.store(in: &cancellables)
         commands.$execution.dropFirst().sink { [weak self] _ in
             self?.schedulePresentationUpdate()
         }.store(in: &cancellables)
@@ -863,9 +866,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let execution = commands.cancelExecution()
         let discovery = scriptCatalog.close()
-        guard execution != nil || discovery != nil else { return .terminateNow }
+        let jobs = commands.cancelJobs()
+        guard !jobs.isEmpty || execution != nil || discovery != nil else { return .terminateNow }
         // Wait for the workers to signal their process groups before AppKit exits.
         Task {
+            for job in jobs { await job.value }
             await execution?.value
             await discovery?.value
             sender.reply(toApplicationShouldTerminate: true)
@@ -3766,7 +3771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let hasMultiSelectBar = state.mode == .search
             && state.overlay == .none
             && !model.selectedFilePaths.isEmpty
-        let target = PanelGeometry.size(
+        var target = PanelGeometry.size(
             for: state,
             rows: geometryRows,
             showsResults: model.showsResults,
@@ -3778,6 +3783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             hasFilterHintBar: hasFilterHintBar,
             hasExpandedCommandCard: hasExpandedCommandCard
         )
+        target.height += commands.drawerHeight
         geometryController.applyTargetSize(target, to: panel, instant: isSmokeRun)
     }
 

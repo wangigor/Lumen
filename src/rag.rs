@@ -4,6 +4,7 @@
 //! or explicitly selected local resident files (`open_local_checked`), honoring
 //! `SF_DATALESS` / OneDrive placeholder boundaries and low-RAM byte caps.
 
+mod sag;
 use crate::{
     Result, content, docx,
     index::DocumentKind,
@@ -2334,6 +2335,20 @@ pub fn retrieve_with_query_vector(
             .then_with(|| b.mtime.cmp(&a.mtime))
             .then_with(|| a.path.cmp(&b.path))
     });
+
+    // Keep the strongest direct evidence first, interleave structural matches
+    // before budget enforcement. Never widen an explicit selection.
+    if req.files.is_empty()
+        && !terms.is_empty()
+        && !is_overview_query(&req.query)
+        && let (Some(db), Some(scope)) = (conn, req.scope_dir.as_ref())
+        && let Ok(related) = sag::expand(db, &normalize_scope_prefix(scope), &terms, &candidates)
+    {
+        for (n, event) in related.into_iter().take(max_excerpts / 2).enumerate() {
+            candidates.retain(|c| c.path != event.path);
+            candidates.insert((2 * n + 1).min(candidates.len()), event);
+        }
+    }
 
     // Enforce per-file cap and total low-RAM byte budget.
     let mut citations = Vec::new();

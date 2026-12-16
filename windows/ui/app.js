@@ -4020,6 +4020,43 @@
     renderFooter();
   }
 
+  const pluginJobs = new Map();
+  const taskButton = document.getElementById("plugin-toggle");
+  const taskDrawer = document.getElementById("plugin-drawer");
+  function renderJobs() {
+    const jobs = [...pluginJobs.values()].reverse();
+    const running = jobs.filter(job => !job.output).length;
+    taskButton.hidden = !jobs.length;
+    if (!jobs.length) taskDrawer.hidden = true;
+    postToHost({type: "plugin_rows", rows: taskDrawer.hidden ? 0 : Math.min(4, jobs.length)});
+    taskButton.setAttribute("aria-expanded", String(!taskDrawer.hidden));
+    taskButton.textContent = (taskDrawer.hidden ? "⌄ " : "⌃ ") + t("后台任务", "Tasks") + " " + running + "/" + jobs.length;
+    taskDrawer.replaceChildren();
+    for (const job of jobs) {
+      const row = document.createElement("div");
+      const label = document.createElement("span");
+      const out = job.output;
+      const status = !out ? t("运行中", "Running") : job.cancelled ? t("已取消", "Cancelled") :
+        out.exit_code === 0 ? t("完成", "Done") : t("失败", "Failed") + " (" + out.exit_code + ")";
+      const detail = out ? [out.stdout, out.stderr].filter(Boolean).join("\n").trim() : "";
+      label.textContent = job.title + "  ·  " + status + (detail ? "  ·  " + detail.slice(0,160) : "");
+      label.title = detail;
+      const action = document.createElement("button");
+      action.type = "button";
+      action.textContent = out ? t("移除", "Dismiss") : t("取消", "Cancel");
+      action.onclick = () => {
+        if (!out) postToHost({type:"cancel_plugin", id:job.id});
+        else { pluginJobs.delete(job.id); renderJobs(); }
+      };
+      row.append(label, action);
+      taskDrawer.append(row);
+    }
+  }
+  if (taskButton) taskButton.onclick = () => {
+    taskDrawer.hidden = !taskDrawer.hidden;
+    renderJobs();
+  };
+
   function handleHostMessage(raw) {
     let msg = raw;
     if (typeof msg === "string") {
@@ -4144,6 +4181,16 @@
         renderInlinePreview();
         break;
       }
+
+      case "plugin_task":
+        pluginJobs.set(msg.id, msg);
+        if (!msg.output) taskDrawer.hidden = false;
+        for (const [id, job] of pluginJobs) {
+          if (pluginJobs.size <= 20) break;
+          if (job.output) pluginJobs.delete(id);
+        }
+        renderJobs();
+        break;
 
       case "script_output":
         state.scriptOutput = msg;

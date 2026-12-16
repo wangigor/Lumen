@@ -41,6 +41,7 @@ pub struct HostCore {
     pub(super) floating_preview_state: PreviewUiState,
     pub(super) floating_preview_from_explorer: bool,
     pub(super) ai_card_open: bool,
+    pub(super) plugin_rows: u8,
     pub(super) script_card_open: bool,
     pub(super) script_arg_prompt_open: bool,
     pub(super) ime_composing: bool,
@@ -242,6 +243,7 @@ impl HostCore {
             floating_preview_state: PreviewUiState::Hidden,
             floating_preview_from_explorer: false,
             ai_card_open: false,
+            plugin_rows: 0,
             script_card_open: false,
             script_arg_prompt_open: false,
             ime_composing: false,
@@ -810,6 +812,12 @@ impl HostCore {
                 .map(str::to_string)
         };
         match mode {
+            ScriptMode::Background(id) => vec![HostEffect::SendToUi(HostToUi::PluginTask {
+                id,
+                title: output.title.clone(),
+                output: Some(output),
+                cancelled: crate::scripts::finish_job(id),
+            })],
             ScriptMode::Silent => {
                 self.script_card_open = false;
                 let mut effects = Vec::new();
@@ -1105,7 +1113,7 @@ impl HostCore {
                 + 300;
             h = h.max(card_min_h);
         }
-        (w, h)
+        (w, h + 48 * i32::from(self.plugin_rows))
     }
 
     pub(super) fn enrich_clipboard_view_image_url(

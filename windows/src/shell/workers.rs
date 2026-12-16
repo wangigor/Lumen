@@ -1104,7 +1104,9 @@ impl ShellRuntime {
         let hwnd_raw = self.hwnd.get();
         let tx = self.script_tx.clone();
         let mode = entry.mode;
-        let _ = std::thread::Builder::new()
+        let id = entry.id.clone();
+        let title = entry.title.clone();
+        if let Err(error) = std::thread::Builder::new()
             .name("lumen-win-script".to_string())
             .spawn(move || {
                 let out = execute_script_with_selected_paths(
@@ -1115,7 +1117,21 @@ impl ShellRuntime {
                 );
                 let _ = tx.send((mode, out));
                 post_wakeup(hwnd_raw, WM_APP_SCRIPT_EVENT);
-            });
+            })
+        {
+            let _ = self.script_tx.send((
+                mode,
+                crate::protocol::ScriptOutputView {
+                    script_id: id,
+                    title,
+                    exit_code: -1,
+                    stdout: String::new(),
+                    stderr: error.to_string(),
+                    truncated: false,
+                },
+            ));
+            post_wakeup(hwnd_raw, WM_APP_SCRIPT_EVENT);
+        }
     }
 
     pub(super) fn spawn_content_scope_preview(&self, scope: IndexScopeView) {

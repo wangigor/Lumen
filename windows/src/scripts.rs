@@ -25,6 +25,7 @@ pub enum ScriptMode {
     FullOutput,
     Silent,
     Inline,
+    Background(u64),
 }
 
 impl ScriptMode {
@@ -34,6 +35,7 @@ impl ScriptMode {
             Self::FullOutput => "fullOutput",
             Self::Silent => "silent",
             Self::Inline => "inline",
+            Self::Background(_) => "no-view",
         }
     }
 
@@ -189,6 +191,96 @@ fn is_supported_script_extension(path: &Path) -> bool {
         || ext.eq_ignore_ascii_case("bat")
 }
 
+#[derive(serde::Deserialize)]
+struct Manifest {
+    name: String,
+    title: String,
+    commands: Vec<PluginCommand>,
+}
+#[derive(serde::Deserialize)]
+struct PluginCommand {
+    name: String,
+    title: String,
+    description: Option<String>,
+    mode: String,
+    arguments: Option<Vec<PluginArgument>>,
+}
+#[derive(serde::Deserialize)]
+struct PluginArgument {
+    placeholder: String,
+}
+
+fn extension_entries(folder: &Path) -> Option<Vec<ScriptEntry>> {
+    if !is_verified_local_directory(folder) {
+        return None;
+    }
+    let manifest = folder.join("package.json");
+    if !is_resident_local_file(&manifest) {
+        return None;
+    }
+    let (data, true) = read_header_non_hydrating(&manifest)? else {
+        return None;
+    };
+    let pkg: Manifest = serde_json::from_slice(&data).ok()?;
+    let mut seen = HashSet::new();
+    Some(
+        pkg.commands
+            .into_iter()
+            .filter_map(|cmd| {
+                let mode = match cmd.mode.as_str() {
+                    "no-view" => ScriptMode::Background(0),
+                    "view" => ScriptMode::FullOutput,
+                    _ => return None,
+                };
+                let args = cmd.arguments.unwrap_or_default();
+                if args.len() > 1
+                    || cmd.name.is_empty()
+                    || !cmd.name.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                    })
+                    || !seen.insert(cmd.name.clone())
+                {
+                    return None;
+                }
+                let path = folder.join(format!("{}.ps1", cmd.name));
+                if !is_resident_local_file(&path) {
+                    return None;
+                }
+                Some(ScriptEntry {
+                    id: format!("script:{}", path.display()),
+                    title: format!("{} · {}", pkg.title, cmd.title),
+                    alias: cmd.name,
+                    description: cmd.description.unwrap_or_else(|| pkg.name.clone()),
+                    path,
+                    mode,
+                    argument: args.into_iter().next().map(|a| a.placeholder),
+                })
+            })
+            .collect(),
+    )
+}
+
+use std::sync::{
+    LazyLock, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+static ACTIVE: LazyLock<Mutex<std::collections::HashMap<u64, bool>>> =
+    LazyLock::new(Default::default);
+pub fn start_job() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    ACTIVE.lock().unwrap().insert(id, false);
+    id
+}
+pub fn cancel_job(id: u64) {
+    if let Some(flag) = ACTIVE.lock().unwrap().get_mut(&id) {
+        *flag = true;
+    }
+}
+pub fn finish_job(id: u64) -> bool {
+    ACTIVE.lock().unwrap().remove(&id).unwrap_or(false)
+}
+
 /// Discovered local script catalog.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptCatalog {
@@ -227,6 +319,12 @@ impl ScriptCatalog {
             let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if !file_name.starts_with('.')
+                && let Some(commands) = extension_entries(&path)
+            {
+                entries.extend(commands);
+                continue;
+            }
             if file_name.starts_with('.') || !is_supported_script_extension(&path) {
                 continue;
             }
@@ -425,12 +523,14 @@ pub fn execute_script_with_selected_paths(
         cmd.env("LUMEN_SELECTED_PATHS", clean_paths.join("\n"));
     }
 
-    let effective_timeout = if timeout.is_zero() {
+    let effective_timeout = if matches!(entry.mode, ScriptMode::Background(_)) {
+        Duration::from_secs(1800)
+    } else if timeout.is_zero() {
         HARD_TIMEOUT
     } else {
         timeout.min(HARD_TIMEOUT)
     };
-    run_command_with_timeout(&entry.id, &entry.title, cmd, effective_timeout)
+    run_command_with_timeout(&entry.id, &entry.title, cmd, effective_timeout, entry.mode)
 }
 
 #[cfg(windows)]
@@ -524,6 +624,7 @@ fn run_command_with_timeout(
     title: &str,
     mut cmd: Command,
     timeout: Duration,
+    mode: ScriptMode,
 ) -> ScriptOutputView {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -558,6 +659,13 @@ fn run_command_with_timeout(
         match child.try_wait() {
             Ok(Some(status)) => break status.code().unwrap_or(-1),
             Ok(None) => {
+                if let ScriptMode::Background(id) = mode
+                    && ACTIVE.lock().unwrap().get(&id) == Some(&true)
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break -1;
+                }
                 if start.elapsed() >= timeout {
                     timed_out = true;
                     let _ = child.kill();
@@ -647,6 +755,32 @@ mod tests {
         assert_eq!(parsed_bat.title, "Ping Gateway");
         assert_eq!(parsed_bat.alias, "pg");
         assert_eq!(parsed_bat.mode, ScriptMode::Silent);
+    }
+
+    #[test]
+    fn package_catalog_and_independent_job_cancellation() {
+        let dir = unique_temp_dir("plugins");
+        let package = dir.join("tools");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("package.json"),
+            r#"{"name":"tools","title":"Tools","commands":[
+            {"name":"sync","title":"Sync","mode":"no-view"},
+            {"name":"sync","title":"Duplicate","mode":"view"},
+            {"name":"../escape","title":"Escape","mode":"no-view"},
+            {"name":"missing","title":"Missing","mode":"view"}]}"#,
+        )
+        .unwrap();
+        fs::write(package.join("sync.ps1"), "Write-Output OK").unwrap();
+        let catalog = ScriptCatalog::scan(Some(&dir));
+        assert_eq!(catalog.entries().len(), 1);
+        assert_eq!(catalog.entries()[0].mode, ScriptMode::Background(0));
+        let a = start_job();
+        let b = start_job();
+        cancel_job(a);
+        assert!(finish_job(a));
+        assert!(!finish_job(b));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

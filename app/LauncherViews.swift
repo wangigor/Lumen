@@ -196,6 +196,9 @@ struct SearchWindow: View {
                     .frame(height: WindowAccessibilityBanner.launcherHeight)
             }
             footer(for: state)
+            if commands.drawerOpen {
+                pluginDrawer.transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .overlay(alignment: .top) {
             Rectangle()
@@ -204,6 +207,51 @@ struct SearchWindow: View {
                 .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private var pluginDrawer: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(commands.jobs) { job in
+                    HStack(spacing: 12) {
+                        if let result = job.result {
+                            Image(systemName: result.succeeded ? "checkmark.circle.fill" : "exclamationmark.circle")
+                                .foregroundStyle(result.succeeded ? Color.green : Color.orange)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(job.title).font(.callout.weight(.medium))
+                            Text(jobStatus(job.result)).font(.caption).foregroundStyle(.secondary)
+                                .help(job.result?.output ?? "")
+                        }.lineLimit(1)
+                        Spacer()
+                        if let result = job.result, !result.output.isEmpty {
+                            Button(model.t("复制输出", "Copy output")) {
+                                _ = ClipboardManager.writeInternalString(result.output, to: .general)
+                            }
+                        }
+                        Button(job.result == nil ? model.t("取消", "Cancel") : model.t("移除", "Dismiss")) {
+                            commands.removeJob(job.id)
+                        }
+                    }.padding(.horizontal, 18).frame(height: 48)
+                }
+            }
+        }
+        .frame(height: commands.drawerHeight)
+        .background(.regularMaterial)
+    }
+
+    private func jobStatus(_ result: LauncherProcess.Result?) -> String {
+        guard let result else { return model.t("运行中", "Running") }
+        let label: String
+        switch result.status {
+        case .cancelled: label = model.t("已取消", "Cancelled")
+        case .timedOut: label = model.t("超时", "Timed out")
+        case .unavailable: label = model.t("无法启动", "Unavailable")
+        case .exited(let code): label = code == 0 ? model.t("已完成", "Done") : model.t("失败", "Failed") + " (\(code))"
+        }
+        return label + (result.output.isEmpty ? "" : " · " + String(result.output.prefix(160)))
     }
 
     private var commandContextBadge: String? {
@@ -268,6 +316,16 @@ struct SearchWindow: View {
         if case .translation = state.mode { isTranslation = true }
         else { isTranslation = false }
         return HStack(spacing: 12) {
+            if !commands.jobs.isEmpty {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { commands.drawerOpen.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: commands.drawerOpen ? "chevron.up" : "chevron.down")
+                        Text(model.t("后台任务", "Tasks") + " \(commands.jobs.filter { $0.result == nil }.count)/\(commands.jobs.count)")
+                    }.font(.caption.weight(.medium))
+                }.buttonStyle(.plain).fixedSize()
+            }
             switch state.mode {
             case .scriptOutput(let execution):
                 keyHint("esc", execution.running ? model.t("取消", "Cancel") : model.t("关闭结果", "Close Result"))

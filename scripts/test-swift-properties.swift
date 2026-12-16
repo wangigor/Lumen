@@ -3334,10 +3334,40 @@ private func testDiagnosticsRingBufferAndRedactedExport() throws {
 
 // MARK: - Entry Point
 
+@MainActor
+private func testPluginTasks() async throws {
+    let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("examples/extensions")
+    let catalog = LauncherScriptCatalog(defaults: nil)
+    catalog.selectFolder(folder)
+    catalog.setScriptsEnabled(true)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while catalog.scriptLoading && ContinuousClock.now < deadline { await Task.yield() }
+    try propCheck(catalog.scripts.count == 2, "expected two package commands")
+    guard let timer = catalog.scripts.first(where: { $0.background }),
+          let clock = catalog.scripts.first(where: { !$0.background }) else {
+        try propCheck(false, "missing extension command")
+        return
+    }
+    let commands = LauncherCommands()
+    commands.run(timer, argument: nil, catalog: catalog)
+    commands.run(timer, argument: nil, catalog: catalog)
+    try propCheck(commands.drawerHeight == 96 && commands.visibleExecution == nil, "background tasks occupied search")
+    commands.drawerOpen = false
+    commands.cancelExecution()
+    let output = await LauncherProcess.execute(clock, argument: nil, shortcuts: catalog.shortcutsExecutable)
+    try propCheck(output.succeeded && !output.output.isEmpty, "foreground plugin failed")
+    try propCheck(commands.jobs.count == 2 && commands.jobs.allSatisfy { $0.result == nil }, "lost tasks while hidden")
+    for job in commands.cancelJobs() { await job.value }
+    try propCheck(commands.jobs.allSatisfy { $0.result?.status == .cancelled }, "cancellation failed")
+    for job in commands.jobs { commands.removeJob(job.id) }
+    try propCheck(commands.jobs.isEmpty, "completed tasks not dismissed")
+}
+
 @main
 struct SwiftPropertyRunner {
     @MainActor
     static func main() async throws {
+        try await runAsyncSuite("Extension catalog and task drawer") { try await testPluginTasks() }
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
 

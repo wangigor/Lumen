@@ -206,6 +206,45 @@ enum PanelGeometry {
 
 @MainActor
 final class LauncherCommands: ObservableObject {
+    struct PluginJob: Identifiable {
+        let id: UUID
+        let title: String
+        var result: LauncherProcess.Result?
+    }
+    @Published private(set) var jobs: [PluginJob] = []
+    @Published var drawerOpen = false
+    private var workers: [UUID: Task<Void, Never>] = [:]
+    var drawerHeight: CGFloat { drawerOpen ? CGFloat(min(jobs.count, 4)) * 48 : 0 }
+
+    func cancelJobs() -> [Task<Void, Never>] {
+        let pending = Array(workers.values)
+        pending.forEach { $0.cancel() }
+        return pending
+    }
+
+    func removeJob(_ id: UUID) {
+        if let worker = workers[id] { worker.cancel(); return }
+        jobs.removeAll { $0.id == id }
+        if jobs.isEmpty { drawerOpen = false }
+    }
+
+    private func launchPlugin(_ command: LauncherExecutable, argument: String?, shortcuts: URL) {
+        execution = nil
+        executionArgument = ""
+        let id = UUID()
+        jobs.insert(PluginJob(id: id, title: command.title), at: 0)
+        drawerOpen = true
+        workers[id] = Task { [weak self] in
+            let result = await LauncherProcess.execute(command, argument: argument, shortcuts: shortcuts)
+            guard let self, let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+            workers[id] = nil
+            jobs[index].result = result
+            while jobs.count > 20, let old = jobs.lastIndex(where: { $0.result != nil }) {
+                jobs.remove(at: old)
+            }
+        }
+    }
+
     @Published private(set) var resolution: LumenCommandResolution = .search
     @Published private(set) var entries: [LumenCommandCatalog.Entry] = []
     @Published private(set) var selection = 0
@@ -336,6 +375,10 @@ final class LauncherCommands: ObservableObject {
 
     func run(_ command: LauncherExecutable, argument: String?, catalog: LauncherScriptCatalog) {
         guard executionTask == nil, catalog.contains(command) else { return }
+        if command.background {
+            launchPlugin(command, argument: argument, shortcuts: catalog.shortcutsExecutable)
+            return
+        }
         feedbackTask?.cancel()
         executionArgument = ""
         outputCopied = false

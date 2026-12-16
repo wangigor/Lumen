@@ -1,0 +1,3 @@
+#!/bin/sh
+sleep 10
+printf "Finished at %s\n" "$(date +%T)"

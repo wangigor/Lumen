@@ -948,6 +948,14 @@ impl HostCore {
             UiToHost::RequestContentScopePreview { scope } => {
                 vec![HostEffect::RequestContentScopePreview(scope)]
             }
+            UiToHost::PluginRows { rows } => {
+                self.plugin_rows = rows.min(4);
+                vec![HostEffect::ResizePanel]
+            }
+            UiToHost::CancelPlugin { id } => {
+                crate::scripts::cancel_job(id);
+                vec![]
+            }
             UiToHost::SubmitScriptArgument {
                 script_id,
                 argument,

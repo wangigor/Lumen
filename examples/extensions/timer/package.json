@@ -1,0 +1,8 @@
+{
+  "name": "timer",
+  "title": "Timer",
+  "commands": [
+    { "name": "countdown", "title": "10 秒倒计时", "mode": "no-view", "description": "后台计时，不占用搜索面板" },
+    { "name": "clock", "title": "当前时间", "mode": "view" }
+  ]
+}

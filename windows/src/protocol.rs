@@ -266,6 +266,12 @@ pub enum UiToHost {
         folder: Option<String>,
     },
     RefreshScripts,
+    PluginRows {
+        rows: u8,
+    },
+    CancelPlugin {
+        id: u64,
+    },
     OpenDataDir,
     SetMftAcceleration {
         enabled: bool,
@@ -524,6 +530,12 @@ pub enum HostToUi {
     },
     AiStreamUpdate(TranslationStateView),
     ScriptOutput(ScriptOutputView),
+    PluginTask {
+        id: u64,
+        title: String,
+        output: Option<ScriptOutputView>,
+        cancelled: bool,
+    },
     PickedFolder {
         target: String,
         path: String,
@@ -2436,7 +2448,9 @@ mod tests {
                 UiToHost::ApplyAiResult { .. } => "apply_ai_result",
                 UiToHost::CopyText { .. } => "copy_text",
                 UiToHost::SetScriptsConfig { .. } => "set_scripts_config",
+                UiToHost::PluginRows { .. } => "plugin_rows",
                 UiToHost::RefreshScripts => "refresh_scripts",
+                UiToHost::CancelPlugin { .. } => "cancel_plugin",
                 UiToHost::OpenDataDir => "open_data_dir",
                 UiToHost::SetMftAcceleration { .. } => "set_mft_acceleration",
                 UiToHost::SetGemmaSemanticEnabled { .. } => "set_gemma_semantic_enabled",
@@ -2502,6 +2516,7 @@ mod tests {
                 HostToUi::AiModelsResult { .. } => "ai_models_result",
                 HostToUi::AiStreamUpdate(_) => "ai_stream_update",
                 HostToUi::ScriptOutput(_) => "script_output",
+                HostToUi::PluginTask { .. } => "plugin_task",
                 HostToUi::PickedFolder { .. } => "picked_folder",
                 HostToUi::AgentInitState { .. } => "agent_init_state",
                 HostToUi::AgentRpcReply { .. } => "agent_rpc_reply",

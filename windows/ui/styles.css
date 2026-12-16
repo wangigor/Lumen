@@ -273,6 +273,23 @@ body {
   min-width: 0;
 }
 
+#plugin-drawer {
+  flex: 0 1 auto;
+  max-height: 192px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+#plugin-drawer > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  height: 46px;
+}
+#plugin-drawer span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#plugin-drawer button { color: var(--accent); cursor: pointer; }
+
 .search-icon {
   width: 18px;
   height: 18px;

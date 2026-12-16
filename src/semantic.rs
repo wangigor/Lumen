@@ -2213,7 +2213,10 @@ struct PrecomputedDoc {
     ranges: Vec<Range<usize>>,
 }
 
-fn compute_chunk_ranges(body: &str, pages: &[crate::content::PageSpan]) -> Vec<Range<usize>> {
+pub(crate) fn compute_chunk_ranges(
+    body: &str,
+    pages: &[crate::content::PageSpan],
+) -> Vec<Range<usize>> {
     if pages.is_empty() {
         chunk_ranges(body)
     } else {
