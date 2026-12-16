@@ -132,6 +132,7 @@ impl CapturedContext {
                 app_name,
                 can_replace,
             } => CapturedContextView {
+                suggestions: vec![],
                 kind: "selected_text".to_string(),
                 preview: self.preview_text(),
                 text: Some(text.clone()),
@@ -149,6 +150,7 @@ impl CapturedContext {
                     format!("{summary} · {files}")
                 };
                 CapturedContextView {
+                    suggestions: vec![],
                     kind: "selected_files".to_string(),
                     preview,
                     text: None,
@@ -159,6 +161,7 @@ impl CapturedContext {
                 }
             }
             Self::ClipboardText { text } => CapturedContextView {
+                suggestions: vec![],
                 kind: "clipboard_text".to_string(),
                 preview: self.preview_text(),
                 text: Some(text.clone()),

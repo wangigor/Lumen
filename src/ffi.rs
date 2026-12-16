@@ -780,6 +780,11 @@ pub unsafe extern "C" fn lumen_rpc_json(
                 let path = q.path.context("migrate_import requires path")?;
                 serde_json::to_value(crate::migrate::import_auto(&path)?)?
             }
+            "knowledge" => {
+                let db = require_nonempty_path(db, "missing library path")?;
+                let request = serde_json::from_str(q.query.as_deref().context("missing action")?)?;
+                serde_json::to_value(crate::knowledge::run(db, request)?)?
+            }
             "rag_retrieve" => {
                 let conn = if db.is_null() {
                     None

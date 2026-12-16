@@ -1,0 +1,12 @@
+{
+  "name": "@lumen/extension-api",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./index.tsx",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "npm run build && node --test test.mjs"
+  },
+  "dependencies": {"react":"^19.2.0"},
+  "devDependencies": {"@types/node":"^22", "@types/react":"^19", "esbuild":"^0.25.0","typescript":"^5.9.0"}
+}

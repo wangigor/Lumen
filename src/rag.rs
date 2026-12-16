@@ -1791,6 +1791,20 @@ pub fn retrieve_with_query_vector(
     query_vector: Option<&[f32]>,
     model_id: Option<&str>,
 ) -> Result<RagContext> {
+    retrieve_scoped(conn, req, query_vector, model_id, false)
+}
+
+pub(crate) fn search_snapshots(db: &Connection, req: &RagRequest) -> Result<RagContext> {
+    retrieve_scoped(Some(db), req, None, None, true)
+}
+
+fn retrieve_scoped(
+    conn: Option<&Connection>,
+    req: &RagRequest,
+    query_vector: Option<&[f32]>,
+    model_id: Option<&str>,
+    snapshots: bool,
+) -> Result<RagContext> {
     let max_excerpts = req
         .max_excerpts
         .unwrap_or(DEFAULT_MAX_EXCERPTS)
@@ -1945,8 +1959,50 @@ pub fn retrieve_with_query_vector(
                 }
             }
 
+            // Snapshot searches cannot fall back to the original files. Use the
+            // bigram posting list even for documents outside the recent window.
+            if snapshots {
+                let grams: Vec<_> = terms
+                    .iter()
+                    .filter(|t| t.chars().count() == 2 && t.chars().all(is_cjk))
+                    .collect();
+                if !grams.is_empty() {
+                    let mut stmt = conn.prepare_cached(
+                        "SELECT i.id,i.path,i.display,d.body,i.mtime
+                         FROM content_cjk_bigram b JOIN item i ON i.id=b.doc_id
+                         JOIN document d ON d.id=i.id
+                         WHERE b.gram IN (SELECT value FROM json_each(?1))
+                         AND instr(i.searchable_path,?2)=1 AND i.availability='local'
+                         GROUP BY i.id ORDER BY count(*) DESC,i.id DESC LIMIT 24",
+                    )?;
+                    let mapped = stmt.query_map(
+                        params![serde_json::to_string(&grams)?, scope_prefix],
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                "scope_scan",
+                            ))
+                        },
+                    )?;
+                    for row in mapped {
+                        let row = row?;
+                        if seen_ids.insert(row.0) {
+                            rows_found.push(row);
+                        }
+                    }
+                }
+            }
+
             // Pass 2b: Short CJK / exact substring scan inside the scope directory if needed.
             if rows_found.len() < max_excerpts
+                && (!snapshots
+                    || terms.iter().any(|s| {
+                        s.chars().count() == 1 || (s.chars().count() == 2 && !s.chars().all(is_cjk))
+                    }))
                 && !terms.is_empty()
                 && let Ok(mut stmt) = conn.prepare_cached(
                     "SELECT i.id, i.path, i.display, d.body, coalesce(i.mtime, 0)
@@ -2170,7 +2226,9 @@ pub fn retrieve_with_query_vector(
                 // Pass 2c: Overview/summary questions (0 literal keyword hits, or explicit overview intent
                 // that only matched 1-2 docs casually containing words like "目录"/"内容") top up with
                 // the most recently modified indexed documents in this folder so `qa 总结一下目录内容` works.
-                if (rows_found.is_empty() || (overview_query && rows_found.len() < max_excerpts))
+                if !snapshots
+                    && (rows_found.is_empty()
+                        || (overview_query && rows_found.len() < max_excerpts))
                     && let Ok(mut stmt) = conn.prepare_cached(
                         "SELECT i.id, i.path, i.display, d.body, coalesce(i.mtime, 0)
                          FROM document d
@@ -2229,7 +2287,7 @@ pub fn retrieve_with_query_vector(
         // Pass 2d: Safe direct local fallback when this folder has zero full-text indexed docs yet
         // (e.g. user tabbed into any local folder without adding it to Content Indexing).
         // Strictly skips SF_DATALESS / cloud placeholders, symlinks, and sensitive credentials.
-        if candidates.is_empty() {
+        if !snapshots && candidates.is_empty() {
             let mut local_files: Vec<(PathBuf, i64)> = Vec::new();
             if let Some(conn) = conn
                 && let Ok(mut stmt) = conn.prepare_cached(
@@ -2320,7 +2378,8 @@ pub fn retrieve_with_query_vector(
 
         // Pass 2e: Safe zero-hydration directory inventory fallback when a non-empty folder has no
         // extractable text documents (e.g. scanned image PDFs, photo albums, media, or cloud files).
-        if candidates.is_empty()
+        if !snapshots
+            && candidates.is_empty()
             && let Some(inventory) =
                 build_scope_inventory_candidate(conn, scope_dir, &scope_prefix, &mut skipped_cloud)
         {

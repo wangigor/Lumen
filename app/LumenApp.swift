@@ -143,6 +143,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         }
         return store
     }()
+    private lazy var knowledge = KnowledgeSpace(engine: engine) { [weak self] prompt in
+        guard let self else { return }
+        agentWindow.show()
+        if !agentStore.composerText.isEmpty { agentStore.composerText += "\n\n" }
+        agentStore.composerText += prompt
+    }
+
+    private func refreshActivities() {
+        let status = model.indexStatus
+        var rows: [LauncherCommands.Activity] = []
+        if agentStore.isRunning { rows.append(.agent) }
+        if commands.answer == .loading { rows.append(.quick) }
+        if knowledge.busy { rows.append(.library) }
+        if status.indexWork == .names { rows.append(.scan(status.scanProgress?.entries ?? 0)) }
+        if status.contentRunning || (status.contentPaused && (status.contentCoverage?.pending ?? 0) > 0) {
+            rows.append(.content(status.contentCoverage?.checked ?? 0, status.contentCoverage?.total ?? 0, status.contentPaused))
+        }
+        if status.embeddingState == .running || (status.embeddingPaused && status.gemmaCoverage?.pending == true) {
+            rows.append(.embedding(status.gemmaCoverage?.embedded_chunks ?? 0, status.embeddingPaused))
+        }
+        guard commands.activities != rows else { return }
+        let height = commands.drawerHeight
+        commands.activities = rows
+        if commands.taskCount == 0 { commands.drawerOpen = false }
+        if height != commands.drawerHeight { schedulePresentationUpdate() }
+    }
+
+    private func manageActivity(_ row: LauncherCommands.Activity) {
+        switch row {
+        case .agent: agentStore.cancelActiveRun()
+        case .quick: commands.invalidateAnswer()
+        case .scan: showSearchSettings()
+        case .content: model.setContentPaused(!row.paused)
+        case .embedding:
+            if row.paused {
+                model.setEmbeddingIndexingPaused(false)
+                model.buildEmbeddings()
+            } else { model.pauseEmbeddings(userInitiated: true) }
+        case .library: showKnowledge()
+        }
+    }
+
+    private func showKnowledge(_ context: CapturedContext? = nil) {
+        dismissSearch()
+        knowledge.show(context, chinese: model.zh)
+    }
+
     private lazy var agentWindow = AgentWindowController(
         store: agentStore,
         openSettings: { [weak self] in self?.presentSettings(page: .translation) },
@@ -386,6 +433,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             openCitation: { [weak self] citation in self?.openCitationPreview(citation) },
             applyFilterHint: { [weak self] replacement in self?.applyFilterHintCompletion(replacement) },
             openAgentWindow: { [weak self] in self?.escalateOrOpenAgentWindow() },
+            openKnowledge: { [weak self] in self?.showKnowledge() },
+            recommendations: { [weak self] context in
+                self?.scriptCatalog.scripts.filter { $0.contextRule?.accepts(context) == true } ?? []
+            },
+            runRecommended: { [weak self] command in
+                guard let self, let context = model.activeContext, command.contextRule?.accepts(context) == true else { return }
+                runExecutable(command, argument: context.textPayload)
+            },
+            retryJob: { [weak self] job in
+                guard let self else { return }
+                commands.run(job.command, argument: job.argument, catalog: scriptCatalog, files: job.files)
+            },
+            manageActivity: { [weak self] activity in self?.manageActivity(activity) },
             runContextQuickAction: { [weak self] action in self?.runContextQuickAction(action) },
             toggleFileSelection: { [weak self] path in
                 self?.model.toggleFileSelection(path)
@@ -626,6 +686,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             if items.isEmpty { self?.contextActionsBackAction = nil }
             self?.schedulePresentationUpdate()
         }.store(in: &cancellables)
+        let status = model.indexStatus
+        Publishers.MergeMany([
+            status.$indexWork.map { _ in () }.eraseToAnyPublisher(),
+            status.$scanProgress.map { _ in () }.eraseToAnyPublisher(),
+            status.$contentCoverage.map { _ in () }.eraseToAnyPublisher(),
+            status.$contentRunning.map { _ in () }.eraseToAnyPublisher(),
+            status.$contentPaused.map { _ in () }.eraseToAnyPublisher(),
+            status.$embeddingState.map { _ in () }.eraseToAnyPublisher(),
+            status.$embeddingPaused.map { _ in () }.eraseToAnyPublisher(),
+            status.$gemmaCoverage.map { _ in () }.eraseToAnyPublisher(),
+            commands.$answer.map { _ in () }.eraseToAnyPublisher(),
+            agentStore.$activeRunID.map { _ in () }.eraseToAnyPublisher(),
+            knowledge.$busy.map { _ in () }.eraseToAnyPublisher()
+        ]).receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.refreshActivities()
+        }.store(in: &cancellables)
+
         commands.$jobs.combineLatest(commands.$drawerOpen).dropFirst().sink { [weak self] _ in
             self?.schedulePresentationUpdate()
         }.store(in: &cancellables)
@@ -2065,6 +2142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             let prompt = model.zh ? "qa 总结要点" : "qa summarize key points"
             setSearchFieldAndRoute(prompt)
             activateCommand()
+        case .saveKnowledge: showKnowledge(context)
         case .saveAsSnippet:
             if let text = context.textPayload {
                 openSnippetsSettings(prefill: text)
@@ -2424,7 +2502,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         }
         if command.mode == .silent { dismissSearch() }
         else { focusSearch() }
-        commands.run(command, argument: argument, catalog: scriptCatalog)
+        let files = command.contextRule?.types.contains("files") == true ? model.activeContext?.filePaths ?? [] : []
+        commands.run(command, argument: argument, catalog: scriptCatalog, files: files)
         updatePresentation()
     }
 

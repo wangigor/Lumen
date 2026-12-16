@@ -966,6 +966,16 @@ final class LauncherEngine {
         return run(["image-status"], complete: complete)
     }
 
+    func knowledge(_ request: KnowledgeRequest, complete: @escaping @MainActor ([KnowledgeEntry]?, String?) -> Void) {
+        guard let data = try? JSONEncoder().encode(request) else { complete(nil, "Invalid request"); return }
+        nextID &+= 1
+        enqueueCoreRPC(RpcRequest(id: nextID, op: "knowledge", query: String(decoding: data, as: UTF8.self)), requiresDatabase: true) { response in
+            guard response.succeeded else { complete(nil, response.diagnostic); return }
+            do { complete(try JSONDecoder().decode([KnowledgeEntry].self, from: response.output), nil) }
+            catch { complete(nil, error.localizedDescription) }
+        }
+    }
+
     func retrieveRagContext(query: String, scopeDir: String?, files: [String],
                             complete: @escaping @MainActor (RagContextPayload?) -> Void) {
         guard usesCoreLibrary else {
@@ -994,7 +1004,7 @@ final class LauncherEngine {
 
     private func enqueueCoreRPC(_ request: RpcRequest, requiresDatabase: Bool,
                                 complete: @escaping @MainActor (EngineResponse) -> Void) {
-        let dbPath = requiresDatabase ? database.path : nil
+        let dbPath = requiresDatabase ? IndexScope.folderPath(database) : nil
         rpcQueue.async {
             let response: EngineResponse
             do {

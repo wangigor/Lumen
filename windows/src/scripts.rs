@@ -52,6 +52,7 @@ impl ScriptMode {
 /// Discovered user script entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptEntry {
+    rule: Option<ContextRule>,
     pub id: String,
     pub title: String,
     pub alias: String,
@@ -59,6 +60,53 @@ pub struct ScriptEntry {
     pub path: PathBuf,
     pub mode: ScriptMode,
     pub argument: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+struct ContextRule {
+    types: Vec<String>,
+    #[serde(default)]
+    apps: Vec<String>,
+    #[serde(default)]
+    extensions: Vec<String>,
+}
+impl ScriptEntry {
+    pub fn suggested(&self, ctx: &crate::protocol::CapturedContextView) -> bool {
+        let Some(rule) = &self.rule else {
+            return false;
+        };
+        if !rule.apps.is_empty()
+            && !rule.apps.iter().any(|app| {
+                ctx.app_name
+                    .as_ref()
+                    .is_some_and(|n| app.eq_ignore_ascii_case(n))
+            })
+        {
+            return false;
+        }
+        rule.types.iter().any(|kind| match kind.as_str() {
+            "text" => ctx.text.is_some(),
+            "url" => ctx.text.as_deref().map(str::trim).is_some_and(|s| {
+                ["https://", "http://"].iter().any(|p| {
+                    s.strip_prefix(p)
+                        .is_some_and(|tail| !tail.is_empty() && !tail.contains(char::is_whitespace))
+                })
+            }),
+            "files" => {
+                !ctx.paths.is_empty()
+                    && (rule.extensions.is_empty()
+                        || ctx.paths.iter().all(|path| {
+                            Path::new(path)
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|ext| {
+                                    rule.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+                                })
+                        }))
+            }
+            _ => false,
+        })
+    }
 }
 
 impl ScriptEntry {
@@ -152,6 +200,7 @@ pub fn parse_script_header(
 
     let id = format!("script:{}", path.display());
     ScriptEntry {
+        rule: None,
         id,
         title,
         alias,
@@ -199,6 +248,7 @@ struct Manifest {
 }
 #[derive(serde::Deserialize)]
 struct PluginCommand {
+    context: Option<ContextRule>,
     name: String,
     title: String,
     description: Option<String>,
@@ -247,6 +297,7 @@ fn extension_entries(folder: &Path) -> Option<Vec<ScriptEntry>> {
                     return None;
                 }
                 Some(ScriptEntry {
+                    rule: cmd.context,
                     id: format!("script:{}", path.display()),
                     title: format!("{} · {}", pkg.title, cmd.title),
                     alias: cmd.name,
@@ -765,7 +816,7 @@ mod tests {
         fs::write(
             package.join("package.json"),
             r#"{"name":"tools","title":"Tools","commands":[
-            {"name":"sync","title":"Sync","mode":"no-view"},
+            {"name":"sync","title":"Sync","mode":"no-view","context":{"types":["files"],"extensions":["pdf"],"apps":["Explorer"]}},
             {"name":"sync","title":"Duplicate","mode":"view"},
             {"name":"../escape","title":"Escape","mode":"no-view"},
             {"name":"missing","title":"Missing","mode":"view"}]}"#,
@@ -775,6 +826,14 @@ mod tests {
         let catalog = ScriptCatalog::scan(Some(&dir));
         assert_eq!(catalog.entries().len(), 1);
         assert_eq!(catalog.entries()[0].mode, ScriptMode::Background(0));
+        let mut ctx = crate::selection::CapturedContext::SelectedFiles {
+            paths: vec!["demo.PDF".into()],
+            app_name: Some("Explorer".into()),
+        }
+        .to_view(false);
+        assert!(catalog.entries()[0].suggested(&ctx));
+        ctx.paths.push("other.txt".into());
+        assert!(!catalog.entries()[0].suggested(&ctx));
         let a = start_job();
         let b = start_job();
         cancel_job(a);
@@ -828,6 +887,7 @@ mod tests {
         )
         .unwrap();
         let big_entry = ScriptEntry {
+            rule: None,
             id: "script:big".to_string(),
             title: "Big Output".to_string(),
             alias: String::new(),
@@ -845,6 +905,7 @@ mod tests {
         let slow = dir.join("slow.sh");
         fs::write(&slow, "#!/bin/sh\nsleep 5\necho done\n").unwrap();
         let slow_entry = ScriptEntry {
+            rule: None,
             id: "script:slow".to_string(),
             title: "Slow".to_string(),
             alias: String::new(),
@@ -864,6 +925,7 @@ mod tests {
         )
         .unwrap();
         let env_entry = ScriptEntry {
+            rule: None,
             id: "script:selected".to_string(),
             title: "Selected Paths".to_string(),
             alias: String::new(),

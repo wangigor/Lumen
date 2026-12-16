@@ -42,6 +42,11 @@ struct SearchWindow: View {
     var openCitation: (RagCitationPayload) -> Void = { _ in }
     var applyFilterHint: (String) -> Void = { _ in }
     var openAgentWindow: () -> Void = {}
+    var openKnowledge: () -> Void = {}
+    var recommendations: (CapturedContext) -> [LauncherExecutable] = { _ in [] }
+    var runRecommended: (LauncherExecutable) -> Void = { _ in }
+    var retryJob: (LauncherCommands.PluginJob) -> Void = { _ in }
+    var manageActivity: (LauncherCommands.Activity) -> Void = { _ in }
     var runContextQuickAction: (ContextQuickAction) -> Void = { _ in }
     var toggleFileSelection: (String) -> Void = { _ in }
     var askAIWithSelectedFiles: () -> Void = {}
@@ -81,6 +86,8 @@ struct SearchWindow: View {
                             model.keybindings.label(for: .quickAction3),
                             model.keybindings.label(for: .quickAction4),
                         ],
+                        suggestions: recommendations(context),
+                        runPlugin: runRecommended,
                         onAction: runContextQuickAction
                     )
                     .frame(height: ContextQuickActionsBar.launcherHeight)
@@ -212,6 +219,16 @@ struct SearchWindow: View {
     private var pluginDrawer: some View {
         ScrollView {
             VStack(spacing: 0) {
+                ForEach(commands.activities) { activity in
+                    let info = activityInfo(activity)
+                    HStack(spacing: 12) {
+                        if activity.paused { Image(systemName: "pause.circle") }
+                        else { ProgressView().controlSize(.small) }
+                        Text(info.0).font(.callout.weight(.medium))
+                        Spacer()
+                        Button(info.1) { manageActivity(activity) }
+                    }.padding(.horizontal,18).frame(height:48)
+                }
                 ForEach(commands.jobs) { job in
                     HStack(spacing: 12) {
                         if let result = job.result {
@@ -231,6 +248,9 @@ struct SearchWindow: View {
                                 _ = ClipboardManager.writeInternalString(result.output, to: .general)
                             }
                         }
+                        if let result = job.result {
+                            if !result.succeeded { Button(model.t("重试", "Retry")) { retryJob(job) } }
+                        } else { Text(job.started, style: .timer).monospacedDigit().font(.caption).fixedSize() }
                         Button(job.result == nil ? model.t("取消", "Cancel") : model.t("移除", "Dismiss")) {
                             commands.removeJob(job.id)
                         }
@@ -240,6 +260,18 @@ struct SearchWindow: View {
         }
         .frame(height: commands.drawerHeight)
         .background(.regularMaterial)
+    }
+
+    private func activityInfo(_ row: LauncherCommands.Activity) -> (String, String) {
+        let pause = row.paused ? model.t("继续","Resume") : model.t("暂停","Pause")
+        switch row {
+        case .agent: return (model.t("AI 助手","AI Agent"), model.t("停止","Stop"))
+        case .quick: return (model.t("AI 快答","Quick answer"), model.t("停止","Stop"))
+        case .scan(let count): return (model.t("文件索引","File index") + " · \(count)", model.t("设置","Settings"))
+        case .content(let done, let total, _): return (model.t("正文索引","Contents") + " · \(done)/\(total)", pause)
+        case .embedding(let count, _): return (model.t("语义索引","Embeddings") + " · \(count)", pause)
+        case .library: return (model.t("知识空间","Knowledge"), model.t("查看","View"))
+        }
     }
 
     private func jobStatus(_ result: LauncherProcess.Result?) -> String {
@@ -316,13 +348,18 @@ struct SearchWindow: View {
         if case .translation = state.mode { isTranslation = true }
         else { isTranslation = false }
         return HStack(spacing: 12) {
-            if !commands.jobs.isEmpty {
+            if state.mode == .search && !model.hasQuery {
+                Button(action: openKnowledge) {
+                    Label(model.t("知识空间","Knowledge"), systemImage:"books.vertical")
+                }.buttonStyle(.plain).fixedSize().font(.caption.weight(.medium))
+            }
+            if commands.taskCount > 0 {
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { commands.drawerOpen.toggle() }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: commands.drawerOpen ? "chevron.up" : "chevron.down")
-                        Text(model.t("后台任务", "Tasks") + " \(commands.jobs.filter { $0.result == nil }.count)/\(commands.jobs.count)")
+                        Text(model.t("后台任务", "Tasks") + " \(commands.runningCount)/\(commands.taskCount)")
                     }.font(.caption.weight(.medium))
                 }.buttonStyle(.plain).fixedSize()
             }
@@ -1762,6 +1799,7 @@ enum ContextQuickAction: Equatable {
     case askAI
     case summarize
     case saveAsSnippet
+    case saveKnowledge
 }
 
 /// Proactive 1-click & shortcut-bound action pills rendered inside the empty-state body
@@ -1772,6 +1810,8 @@ struct ContextQuickActionsBar: View {
     let context: CapturedContext
     let chinese: Bool
     var shortcutLabels: [String?] = ["⌘1", "⌘2", "⌘3", "⌘4"]
+    var suggestions: [LauncherExecutable] = []
+    var runPlugin: (LauncherExecutable) -> Void = { _ in }
     let onAction: (ContextQuickAction) -> Void
 
     private func slotLabel(_ idx: Int) -> String? {
@@ -1785,17 +1825,26 @@ struct ContextQuickActionsBar: View {
                 (.askAI, t("问 AI", "Ask AI"), "sparkles", slotLabel(1)),
                 (.summarize, t("总结要点", "Summarize"), "text.alignleft", slotLabel(2)),
                 (.saveAsSnippet, t("存为短语", "Save as Snippet"), "text.badge.plus", slotLabel(3)),
+                (.saveKnowledge, t("存入知识空间", "Save to Knowledge"), "books.vertical", nil),
             ]
         }
         return [
             (.askAI, t("用这些文件问 AI", "Ask AI"), "sparkles", slotLabel(0)),
             (.summarize, t("总结这些文件", "Summarize"), "doc.text.magnifyingglass", slotLabel(1)),
+            (.saveKnowledge, t("导入知识空间", "Import to Knowledge"), "books.vertical", nil),
         ]
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(suggestions.prefix(4), id: \.action.id) { command in
+                    Button { runPlugin(command) } label: {
+                        Label(command.title, systemImage: "puzzlepiece.extension")
+                            .lineLimit(1).font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
                 ForEach(Array(pills.enumerated()), id: \.offset) { _, pill in
                     Button {
                         onAction(pill.action)

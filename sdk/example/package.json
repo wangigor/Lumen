@@ -1,0 +1,9 @@
+{
+  "name":"text-tools",
+  "title":"文本工具",
+  "commands":[
+    {"name":"inspect-text","title":"统计与转换","mode":"view","context":{"types":["text","url"]},"arguments":[{"placeholder":"输入一段文字"}]},
+    {"name":"file-list","title":"整理文件名","mode":"view","context":{"types":["files"]}},
+    {"name":"brief","title":"生成文本摘要卡片","mode":"no-view","context":{"types":["text"]},"arguments":[{"placeholder":"要整理的文本"}]}
+  ]
+}

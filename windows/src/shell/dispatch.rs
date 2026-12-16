@@ -952,6 +952,62 @@ impl HostCore {
                 self.plugin_rows = rows.min(4);
                 vec![HostEffect::ResizePanel]
             }
+            UiToHost::KnowledgePanel { open } => {
+                self.knowledge_open = open;
+                vec![HostEffect::ResizePanel]
+            }
+            UiToHost::KnowledgeDraft { text } => {
+                self.knowledge_open = false;
+                self.dismiss_transient_state();
+                vec![
+                    HostEffect::HidePanel,
+                    HostEffect::OpenAgentWindow {
+                        select_session_id: None,
+                        initial_prompt: None,
+                        draft_prompt: Some(text),
+                        attached_files: vec![],
+                    },
+                ]
+            }
+            UiToHost::Knowledge { request } => {
+                let Ok(mut req) = serde_json::from_value::<lumen::knowledge::Request>(request)
+                else {
+                    return vec![HostEffect::SendToUi(HostToUi::KnowledgeResult {
+                        entries: serde_json::Value::Null,
+                        error: Some("Invalid request".into()),
+                    })];
+                };
+                if let lumen::knowledge::Request::Import { files } = &mut req {
+                    *files = self
+                        .captured_context
+                        .as_ref()
+                        .map(|c| {
+                            c.file_paths()
+                                .iter()
+                                .map(std::path::PathBuf::from)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                }
+                vec![HostEffect::Knowledge(req)]
+            }
+            UiToHost::RunSuggestion { id } => {
+                let Some(ctx) = self.captured_context.as_ref() else {
+                    return vec![];
+                };
+                let view = ctx.to_view(false);
+                let Some(entry) = self
+                    .scripts
+                    .entries()
+                    .iter()
+                    .find(|e| e.id == id && e.suggested(&view))
+                    .cloned()
+                else {
+                    return vec![];
+                };
+                self.dispatch_script_execution(entry, view.text)
+            }
+
             UiToHost::CancelPlugin { id } => {
                 crate::scripts::cancel_job(id);
                 vec![]

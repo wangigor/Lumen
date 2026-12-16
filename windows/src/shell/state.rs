@@ -42,6 +42,7 @@ pub struct HostCore {
     pub(super) floating_preview_from_explorer: bool,
     pub(super) ai_card_open: bool,
     pub(super) plugin_rows: u8,
+    pub(super) knowledge_open: bool,
     pub(super) script_card_open: bool,
     pub(super) script_arg_prompt_open: bool,
     pub(super) ime_composing: bool,
@@ -244,6 +245,7 @@ impl HostCore {
             floating_preview_from_explorer: false,
             ai_card_open: false,
             plugin_rows: 0,
+            knowledge_open: false,
             script_card_open: false,
             script_arg_prompt_open: false,
             ime_composing: false,
@@ -1028,6 +1030,9 @@ impl HostCore {
     }
 
     pub fn current_logical_size(&self) -> (i32, i32) {
+        if self.knowledge_open {
+            return (760, 560);
+        }
         let has_banner = self.file_dialog_banner().is_some();
         let empty_query = self.query.trim().is_empty() && self.scope_stack.is_empty();
         let (mut w, mut h) =
@@ -1284,7 +1289,18 @@ impl HostCore {
             dark_mode: self.effective_dark_mode(),
             locale: self.locale.clone(),
             index_status: self.engine.cached_status(),
-            captured_context: self.captured_context.as_ref().map(|c| c.to_view(is_zh)),
+            captured_context: self.captured_context.as_ref().map(|c| {
+                let mut view = c.to_view(is_zh);
+                view.suggestions = self
+                    .scripts
+                    .entries()
+                    .iter()
+                    .filter(|s| s.suggested(&view))
+                    .take(4)
+                    .map(|s| (s.id.clone(), s.title.clone()))
+                    .collect();
+                view
+            }),
             pinned_snippets: self.snippets.pinned_views(),
             theme_mode: self.settings.theme_mode.clone(),
             clipboard_items,

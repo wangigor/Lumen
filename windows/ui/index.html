@@ -65,6 +65,7 @@
           <span id="hotkey-conflict-text"></span>
         </span>
 
+        <button id="knowledge-toggle" class="hint-pill-btn" type="button" data-i18n-zh="知识空间" data-i18n-en="Knowledge">知识空间</button>
         <button id="plugin-toggle" type="button" class="hint-pill-btn" aria-controls="plugin-drawer" aria-expanded="false" hidden></button>
         <button id="clear-query-btn" class="icon-btn" type="button" title="清除输入" aria-label="清除输入" data-aria-zh="清除输入" data-aria-en="Clear Query" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -85,6 +86,20 @@
       </div>
     </header>
     <section id="plugin-drawer" hidden></section>
+    <section id="knowledge" hidden>
+      <div><strong data-i18n-zh="知识空间" data-i18n-en="Knowledge">知识空间</strong>
+        <input id="knowledge-query" type="search" aria-label="Search" placeholder="Search">
+        <button id="knowledge-search" data-i18n-zh="检索" data-i18n-en="Search">检索</button>
+        <button id="knowledge-ask" disabled data-i18n-zh="带引用问 AI" data-i18n-en="Ask with sources">带引用问 AI</button>
+        <button id="knowledge-close" aria-label="Close">×</button>
+      </div>
+      <div><textarea id="knowledge-text" rows="2" placeholder="笔记 / Web clip"></textarea>
+        <input id="knowledge-url" type="url" aria-label="Source" placeholder="来源网址 / Source URL">
+        <button id="knowledge-save" data-i18n-zh="保存" data-i18n-en="Save">保存</button>
+      </div>
+      <small id="knowledge-status" role="status"></small>
+      <section id="knowledge-items"></section>
+    </section>
 
     <!-- One-time Clipboard Privacy Migration Notice -->
     <div id="clipboard-migration-banner" class="clipboard-migration-banner" role="status" hidden>
@@ -275,6 +290,7 @@
           </div>
         </div>
         <div class="panel-mono-scroll">
+          <div id="extension-view" hidden></div>
           <pre id="script-stdout" class="panel-mono-block" hidden></pre>
           <pre id="script-stderr" class="panel-mono-block panel-mono-block--err" hidden></pre>
           <div id="script-empty-note" class="panel-empty-note" hidden></div>

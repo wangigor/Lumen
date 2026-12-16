@@ -41,6 +41,7 @@ app/LumenCommandCatalog.swift
 app/LumenQuickAnswer.swift
 app/LauncherCommands.swift
 app/LauncherScripts.swift
+app/KnowledgeSpace.swift
 app/LauncherImageSearch.swift
 app/AgentBridge.swift
 app/AgentStore.swift

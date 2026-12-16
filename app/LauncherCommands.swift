@@ -209,12 +209,38 @@ final class LauncherCommands: ObservableObject {
     struct PluginJob: Identifiable {
         let id: UUID
         let title: String
+        let command: LauncherExecutable
+        let argument: String?
+        let files: [String]
+        let started = Date()
         var result: LauncherProcess.Result?
     }
     @Published private(set) var jobs: [PluginJob] = []
     @Published var drawerOpen = false
     private var workers: [UUID: Task<Void, Never>] = [:]
-    var drawerHeight: CGFloat { drawerOpen ? CGFloat(min(jobs.count, 4)) * 48 : 0 }
+    enum Activity: Equatable, Identifiable {
+        case agent, quick, scan(Int), content(Int, Int, Bool), embedding(Int, Bool), library
+        var id: String {
+            switch self {
+            case .agent: return "agent"
+            case .quick: return "quick"
+            case .scan: return "scan"
+            case .content: return "content"
+            case .embedding: return "embedding"
+            case .library: return "library"
+            }
+        }
+        var paused: Bool {
+            switch self {
+            case .content(_, _, let paused), .embedding(_, let paused): return paused
+            default: return false
+            }
+        }
+    }
+    @Published var activities: [Activity] = []
+    var taskCount: Int { jobs.count + activities.count }
+    var runningCount: Int { jobs.filter { $0.result == nil }.count + activities.filter { !$0.paused }.count }
+    var drawerHeight: CGFloat { drawerOpen ? CGFloat(min(taskCount, 4)) * 48 : 0 }
 
     func cancelJobs() -> [Task<Void, Never>] {
         let pending = Array(workers.values)
@@ -225,17 +251,17 @@ final class LauncherCommands: ObservableObject {
     func removeJob(_ id: UUID) {
         if let worker = workers[id] { worker.cancel(); return }
         jobs.removeAll { $0.id == id }
-        if jobs.isEmpty { drawerOpen = false }
+        if taskCount == 0 { drawerOpen = false }
     }
 
-    private func launchPlugin(_ command: LauncherExecutable, argument: String?, shortcuts: URL) {
+    private func launchPlugin(_ command: LauncherExecutable, argument: String?, shortcuts: URL, files: [String]) {
         execution = nil
         executionArgument = ""
         let id = UUID()
-        jobs.insert(PluginJob(id: id, title: command.title), at: 0)
+        jobs.insert(PluginJob(id: id, title: command.title, command: command, argument: argument, files: files), at: 0)
         drawerOpen = true
         workers[id] = Task { [weak self] in
-            let result = await LauncherProcess.execute(command, argument: argument, shortcuts: shortcuts)
+            let result = await LauncherProcess.execute(command, argument: argument, shortcuts: shortcuts, files: files)
             guard let self, let index = jobs.firstIndex(where: { $0.id == id }) else { return }
             workers[id] = nil
             jobs[index].result = result
@@ -373,10 +399,10 @@ final class LauncherCommands: ObservableObject {
         execution = .init(command: command, phase: .argument(placeholder, required: required))
     }
 
-    func run(_ command: LauncherExecutable, argument: String?, catalog: LauncherScriptCatalog) {
+    func run(_ command: LauncherExecutable, argument: String?, catalog: LauncherScriptCatalog, files: [String] = []) {
         guard executionTask == nil, catalog.contains(command) else { return }
         if command.background {
-            launchPlugin(command, argument: argument, shortcuts: catalog.shortcutsExecutable)
+            launchPlugin(command, argument: argument, shortcuts: catalog.shortcutsExecutable, files: files)
             return
         }
         feedbackTask?.cancel()
@@ -386,7 +412,7 @@ final class LauncherCommands: ObservableObject {
         execution = .init(command: command, phase: .running)
         let shortcuts = catalog.shortcutsExecutable
         executionTask = Task { [weak self] in
-            let result = await LauncherProcess.execute(command, argument: argument, shortcuts: shortcuts)
+            let result = await LauncherProcess.execute(command, argument: argument, shortcuts: shortcuts, files: files)
             guard let self else { return }
             self.executionTask = nil
             guard !Task.isCancelled else { return }
@@ -584,6 +610,17 @@ final class LauncherCommands: ObservableObject {
     func recordWebFailure() { webFailed = true }
 }
 
+struct PluginViewPayload: Decodable {
+    struct Row: Decodable { let title: String; let subtitle, copy: String? }
+    let lumenView: Int
+    let items: [Row]
+    static func parse(_ text: String) -> Self? {
+        guard text.first == "{", let payload = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+              payload.lumenView == 1, payload.items.count <= 200 else { return nil }
+        return payload
+    }
+}
+
 struct CommandExecution: Equatable {
     enum Phase: Equatable { case argument(String, required: Bool), running, finished(LauncherProcess.Result) }
     let command: LauncherExecutable
@@ -660,7 +697,24 @@ struct LauncherCommandOutputCard: View {
                 Text(execution.status(chinese: chinese)).font(.callout).foregroundStyle(.secondary)
                     .lineLimit(1).accessibilityIdentifier("command-output-status")
                 if execution.hasOutput {
-                    if execution.command.mode == .fullOutput {
+                    if let view = PluginViewPayload.parse(execution.output) {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(view.items.enumerated()), id: \.offset) { _, row in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(row.title).font(.headline)
+                                            if let subtitle = row.subtitle { Text(subtitle).foregroundStyle(.secondary).textSelection(.enabled) }
+                                        }
+                                        Spacer()
+                                        if let copy = row.copy {
+                                            Button(t("复制", "Copy")) { _ = ClipboardManager.writeInternalString(copy, to: .general) }
+                                        }
+                                    }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    } else if execution.command.mode == .fullOutput {
                         LauncherScrollableText(text: execution.output, label: t("命令输出", "Command Output"),
                                                identifier: "command-output-scroll", page: commands.outputPage)
                     } else {

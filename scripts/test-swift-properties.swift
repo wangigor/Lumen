@@ -3336,6 +3336,29 @@ private func testDiagnosticsRingBufferAndRedactedExport() throws {
 
 @MainActor
 private func testPluginTasks() async throws {
+    let rule = PluginContextRule(types: ["files"], apps: ["Finder"], extensions: ["pdf"])
+    try propCheck(rule.accepts(.selectedFiles(paths: ["/tmp/A.PDF"], appName: "Finder")), "PDF rule ignored")
+    try propCheck(!rule.accepts(.selectedFiles(paths: ["/tmp/A.pdf", "/tmp/B.txt"], appName: "Finder")), "mixed extension rule")
+    try propCheck(!rule.accepts(.selectedFiles(paths: ["/tmp/A.pdf"], appName: "Other")), "application rule ignored")
+    let link = PluginContextRule(types: ["url"], apps: nil, extensions: nil)
+    try propCheck(link.accepts(.clipboardText(text: "https://example.org")), "URL context")
+    try propCheck(!link.accepts(.clipboardText(text: "file:///tmp/path")), "unexpected URL")
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let engine = LauncherEngine(executable: URL(fileURLWithPath: "/usr/bin/false"), database: root.appendingPathComponent("test.sqlite"))
+    let entries: [KnowledgeEntry]? = await withCheckedContinuation { continuation in
+        engine.knowledge(.init(action: "save", text: "星河 Orion77")) { items, _ in continuation.resume(returning: items) }
+    }
+    try propCheck(entries?.first?.text == "星河 Orion77", "Knowledge bridge failed")
+    let sdk = FileManager.default.currentDirectoryPath + "/sdk/dist"
+    if FileManager.default.fileExists(atPath: sdk) {
+        let plugins = LauncherScriptFiles.scan(sdk) ?? []
+        try propCheck(plugins.count == 3, "SDK catalog")
+        if let inspect = plugins.first(where: { $0.alias == "inspect-text" }) {
+            let result = await LauncherProcess.execute(inspect, argument: "星河  a", shortcuts: URL(fileURLWithPath: "/usr/bin/shortcuts"))
+            try propCheck(PluginViewPayload.parse(result.output)?.items.last?.copy == "星河  A", "SDK view failed: \(result.output)")
+        }
+    }
     let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("examples/extensions")
     let catalog = LauncherScriptCatalog(defaults: nil)
     catalog.selectFolder(folder)

@@ -2,6 +2,30 @@ import Darwin
 import Foundation
 import os
 
+struct PluginContextRule: Decodable, Equatable, Sendable {
+    let types: [String]
+    let apps: [String]?
+    let extensions: [String]?
+
+    func accepts(_ context: CapturedContext) -> Bool {
+        let app: String?
+        switch context {
+        case .selectedText(_, let name, _), .selectedFiles(_, let name): app = name
+        case .clipboardText: app = nil
+        }
+        if let apps, !apps.isEmpty, !apps.contains(where: { $0.lowercased() == app?.lowercased() }) { return false }
+        if let text = context.textPayload {
+            if types.contains("text") { return true }
+            guard types.contains("url"), let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host != nil
+        }
+        guard types.contains("files"), !context.filePaths.isEmpty else { return false }
+        guard let extensions, !extensions.isEmpty else { return true }
+        let allowed = Set(extensions.map { $0.lowercased() })
+        return context.filePaths.allSatisfy { allowed.contains(($0 as NSString).pathExtension.lowercased()) }
+    }
+}
+
 struct LauncherExecutable: Equatable, Sendable {
     enum Mode: String, Sendable { case compact, fullOutput, silent, inline }
     enum Source: Equatable, Sendable {
@@ -17,6 +41,8 @@ struct LauncherExecutable: Equatable, Sendable {
     var mode: Mode = .compact
     var argument: String?
     var background = false
+    var contextRule: PluginContextRule?
+
 
     var action: LaunchAction {
         let id: String, symbol: String
@@ -101,6 +127,7 @@ enum LauncherScriptFiles {
             let name, title, mode: String
             let description: String?
             let arguments: [Argument]?
+            let context: PluginContextRule?
         }
         let name, title: String
         let commands: [Command]
@@ -128,7 +155,7 @@ enum LauncherScriptFiles {
             return LauncherExecutable(source: .script(folder: folder, name: cmd.name),
                 title: manifest.title + " · " + cmd.title, alias: cmd.name,
                 description: cmd.description ?? manifest.name, mode: .fullOutput,
-                argument: cmd.arguments?.first?.placeholder, background: cmd.mode == "no-view")
+                argument: cmd.arguments?.first?.placeholder, background: cmd.mode == "no-view", contextRule: cmd.context)
         }
     }
 
@@ -231,7 +258,7 @@ enum LauncherProcess {
         }
     }
 
-    static func execute(_ command: LauncherExecutable, argument: String?, shortcuts: URL) async -> Result {
+    static func execute(_ command: LauncherExecutable, argument: String?, shortcuts: URL, files: [String] = []) async -> Result {
         await offMain { work in
             let deadline = ContinuousClock.now + (command.background ? .seconds(1800) : executionTimeout)
             let cancelled = { work.isCancelled }
@@ -245,7 +272,7 @@ enum LauncherProcess {
                     guard directory >= 0 else { return nil }
                     defer { close(directory) }
                     guard LauncherScriptFiles.isExecutable(path) else { return nil }
-                    return run(path, arguments: argument.map { [$0] } ?? [], directory: directory,
+                    return run(path, arguments: argument.map { [$0] } ?? [], directory: directory, files: files,
                                deadline: deadline, isCancelled: cancelled)
                 case .shortcut(let name):
                     var arguments = ["run"]
@@ -275,7 +302,7 @@ enum LauncherProcess {
         return nil
     }
 
-    static func run(_ executable: String, arguments: [String], directory: Int32? = nil,
+    static func run(_ executable: String, arguments: [String], directory: Int32? = nil, files: [String] = [],
                     deadline: ContinuousClock.Instant, isCancelled: () -> Bool) -> Result {
         if let stop = interruption(deadline, isCancelled: isCancelled) { return Result(status: stop) }
         var attributes: posix_spawnattr_t?
@@ -307,7 +334,9 @@ enum LauncherProcess {
         let words = [executable] + arguments
         guard words.allSatisfy({ !$0.utf8.contains(0) }) else { return Result(status: .unavailable) }
         var argv = words.map { strdup($0) }
-        var environment = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+        var variables = ProcessInfo.processInfo.environment
+        variables["LUMEN_SELECTED_PATHS"] = files.isEmpty ? nil : files.joined(separator: "\n")
+        var environment = variables.map { strdup("\($0.key)=\($0.value)") }
         defer { argv.forEach { free($0) }; environment.forEach { free($0) } }
         guard argv.allSatisfy({ $0 != nil }), environment.allSatisfy({ $0 != nil }) else { return Result(status: .unavailable) }
         argv.append(nil)

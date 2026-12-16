@@ -226,6 +226,7 @@ pub(super) struct AiPromptTask {
 }
 
 pub(super) enum AuxHostEvent {
+    Knowledge(HostToUi),
     AppsDiscovered(AppCatalog),
     ScriptsLoaded(ScriptCatalog),
     CurrencyUpdated {
@@ -2192,6 +2193,7 @@ impl ShellRuntime {
 
     fn drain_agent_events(&self) {
         while let Ok(msg) = self.agent_rx.try_recv() {
+            let running = self.agent_window.has_active_run();
             match msg {
                 AgentUiMsg::ForwardEvent(event_json) => {
                     let action = self.agent_window.note_agent_event(&event_json);
@@ -2234,6 +2236,9 @@ impl ShellRuntime {
                     self.agent_window
                         .send_to_ui(&HostToUi::AgentEvent { event_json });
                 }
+            }
+            if running != self.agent_window.has_active_run() {
+                self.send_to_ui(HostToUi::AgentActivity { running: !running });
             }
         }
     }
@@ -2454,6 +2459,7 @@ impl ShellRuntime {
                         }
                     }
                 }
+                AuxHostEvent::Knowledge(message) => self.send_to_ui(message),
                 AuxHostEvent::ContentScopePreviewReady(result) => {
                     self.core
                         .borrow_mut()
@@ -2758,6 +2764,34 @@ impl ShellRuntime {
                 }
                 HostEffect::RefreshCurrencyRates => self.spawn_currency_refresh(true),
                 HostEffect::RefreshBookmarks => self.spawn_bookmarks_refresh(),
+                HostEffect::Knowledge(request) => {
+                    let hwnd = self.hwnd.get();
+                    let tx = self.aux_tx.clone();
+                    if let Err(e) = std::thread::Builder::new()
+                        .name("lumen-knowledge".into())
+                        .spawn(move || {
+                            let result =
+                                lumen::knowledge::run(&crate::paths::database_path(), request);
+                            let message = match result {
+                                Ok(entries) => HostToUi::KnowledgeResult {
+                                    entries: serde_json::json!(entries),
+                                    error: None,
+                                },
+                                Err(error) => HostToUi::KnowledgeResult {
+                                    entries: serde_json::Value::Null,
+                                    error: Some(error.to_string()),
+                                },
+                            };
+                            let _ = tx.send(AuxHostEvent::Knowledge(message));
+                            post_wakeup(hwnd, WM_APP_AUX_EVENT);
+                        })
+                    {
+                        self.send_to_ui(HostToUi::KnowledgeResult {
+                            entries: serde_json::Value::Null,
+                            error: Some(e.to_string()),
+                        });
+                    }
+                }
                 HostEffect::RunScript {
                     entry,
                     argument,

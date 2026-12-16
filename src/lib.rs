@@ -11,6 +11,7 @@ mod gemma;
 mod image_decode;
 mod image_search;
 mod index;
+pub mod knowledge;
 mod legacy_office;
 pub mod local_openai;
 pub mod migrate;

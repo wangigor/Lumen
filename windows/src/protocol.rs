@@ -25,6 +25,18 @@ pub struct ScopeBreadcrumb {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiToHost {
+    Knowledge {
+        request: serde_json::Value,
+    },
+    KnowledgePanel {
+        open: bool,
+    },
+    KnowledgeDraft {
+        text: String,
+    },
+    RunSuggestion {
+        id: String,
+    },
     Ready,
     QueryChanged {
         query: String,
@@ -426,6 +438,13 @@ pub enum UiToHost {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostToUi {
+    KnowledgeResult {
+        entries: serde_json::Value,
+        error: Option<String>,
+    },
+    AgentActivity {
+        running: bool,
+    },
     StateUpdate {
         query: String,
         scope_stack: Vec<ScopeBreadcrumb>,
@@ -804,6 +823,8 @@ pub enum PreviewUiState {
 /// Frontmost selection or clipboard context captured when opening the launcher.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapturedContextView {
+    #[serde(default)]
+    pub suggestions: Vec<(String, String)>,
     pub kind: String,
     pub preview: String,
     #[serde(default)]
@@ -1677,6 +1698,7 @@ mod tests {
         };
 
         let captured_context = CapturedContextView {
+            suggestions: vec![],
             kind: "selected_text".to_string(),
             preview: "Quarterly metrics".to_string(),
             text: Some("Quarterly metrics".to_string()),
@@ -2450,6 +2472,10 @@ mod tests {
                 UiToHost::SetScriptsConfig { .. } => "set_scripts_config",
                 UiToHost::PluginRows { .. } => "plugin_rows",
                 UiToHost::RefreshScripts => "refresh_scripts",
+                UiToHost::Knowledge { .. } => "knowledge",
+                UiToHost::KnowledgePanel { .. } => "knowledge_panel",
+                UiToHost::KnowledgeDraft { .. } => "knowledge_draft",
+                UiToHost::RunSuggestion { .. } => "run_suggestion",
                 UiToHost::CancelPlugin { .. } => "cancel_plugin",
                 UiToHost::OpenDataDir => "open_data_dir",
                 UiToHost::SetMftAcceleration { .. } => "set_mft_acceleration",
@@ -2516,6 +2542,8 @@ mod tests {
                 HostToUi::AiModelsResult { .. } => "ai_models_result",
                 HostToUi::AiStreamUpdate(_) => "ai_stream_update",
                 HostToUi::ScriptOutput(_) => "script_output",
+                HostToUi::KnowledgeResult { .. } => "knowledge_result",
+                HostToUi::AgentActivity { .. } => "agent_activity",
                 HostToUi::PluginTask { .. } => "plugin_task",
                 HostToUi::PickedFolder { .. } => "picked_folder",
                 HostToUi::AgentInitState { .. } => "agent_init_state",

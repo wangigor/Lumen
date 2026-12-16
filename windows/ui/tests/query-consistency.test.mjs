@@ -1278,3 +1278,29 @@ test("settings-assist.js searches bilingual/pinyin settings, expands targets, an
   assert.equal(helpPopover.hidden, true);
   assert.equal(helpBtn.getAttribute("aria-expanded"), "false");
 });
+
+test("knowledge search opens a draft without submitting source text to AI", () => {
+  const {document, postedMessages, sendHost} = bootApp();
+  const el = id => document.getElementById("knowledge-" + id);
+  el("toggle").onclick();
+  assert.equal(postedMessages.at(-1).request.action, "search");
+  sendHost({type:"knowledge_result",entries:[],error:null});
+  el("query").value = "Orion";
+  el("search").onclick();
+  sendHost({type:"knowledge_result",entries:[{id:1, title:"Orion", source:"notes", text:"<img>42", related:true}], error:null});
+  assert.equal(el("ask").disabled,false);
+  el("ask").onclick();
+  assert.equal(postedMessages.at(-1).type,"knowledge_draft");
+  assert.match(postedMessages.at(-1).text,/\[1\] Orion notes\n<img>42/);
+});
+
+test("activity drawer combines plugin jobs, agent and indexing", () => {
+  const {document,sendHost,postedMessages} = bootApp();
+  sendHost(baseStateUpdate({index_status:{indexing:true,total_items:31}}));
+  sendHost({type:"agent_activity",running:true});
+  sendHost({type:"plugin_task",id:7,title:"timer",output:null});
+  assert.equal(document.getElementById("plugin-drawer").childNodes.length,3);
+  assert.equal(postedMessages.at(-1).rows,3);
+  sendHost({type:"agent_activity",running:false});
+  assert.equal(document.getElementById("plugin-drawer").childNodes.length,2);
+});

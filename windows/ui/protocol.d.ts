@@ -113,6 +113,7 @@ export interface IndexStatusView {
 }
 
 export interface CapturedContextView {
+  suggestions?: [string, string][];
   kind: string;
   app_name?: string | null;
   text?: string | null;
@@ -258,6 +259,10 @@ export type UiToHost =
   | { type: "copy_text"; text: string }
   | { type: "set_scripts_config"; enabled: boolean; folder?: string | null }
   | { type: "refresh_scripts" }
+  | { type: "knowledge"; request: {action: string; query?: string; url?: string; files?: string[]; text?: string; id?: number} }
+  | { type: "knowledge_panel"; open: boolean }
+  | { type: "knowledge_draft"; text: string }
+  | { type: "run_suggestion"; id: string }
   | { type: "plugin_rows"; rows: number }
   | { type: "cancel_plugin"; id: number }
   | { type: "open_data_dir" }
@@ -390,6 +395,8 @@ export type HostToUi =
   | { type: "ai_models_result"; models: string[]; error: string | null }
   | ({ type: "ai_stream_update" } & TranslationStateView)
   | ({ type: "script_output" } & ScriptOutputView)
+  | { type: "knowledge_result"; entries: {id:number; title:string; kind:string; source:string; text:string; related:boolean; page?:number|null}[] | null; error: string | null }
+  | { type: "agent_activity"; running: boolean }
   | { type: "plugin_task"; id: number; title: string; output: ScriptOutputView | null; cancelled: boolean }
   | { type: "picked_folder"; target: string; path: string }
   | {
